@@ -1946,6 +1946,390 @@ input:focus-visible {
 }
 
 /* ------------------------------------------------------------------ */
+/* Sistemasnuevos: decisiones, misiones, personal y comercio            */
+/* ------------------------------------------------------------------ */
+
+.stat-relation .stat-value {
+  color: var(--blue);
+}
+
+.stat-ambiente .stat-value {
+  color: var(--green);
+}
+
+.stat-relation.due .stat-value,
+.stat-relation.due .stat-note,
+.stat-ambiente.due .stat-value,
+.stat-ambiente.due .stat-note {
+  color: var(--red);
+}
+
+/* Flash de decisiones */
+
+.decision-flash {
+  position: absolute;
+  top: 56px;
+  left: 16px;
+  z-index: 10;
+  width: min(430px, calc(100% - 32px));
+  padding: 11px 13px;
+  background: rgba(13, 29, 21, 0.95);
+  border: 1px solid rgba(243, 234, 211, 0.16);
+  border-left: 3px solid var(--blue);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+  animation: decision-in 200ms ease-out both;
+}
+
+.decision-flash.good {
+  border-left-color: var(--green);
+}
+
+.decision-flash.warn {
+  border-left-color: var(--accent);
+}
+
+.decision-flash.bad {
+  border-left-color: var(--red);
+}
+
+.decision-head {
+  display: grid;
+  gap: 1px;
+}
+
+.decision-kicker {
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.decision-head strong {
+  color: var(--cream);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.decision-flash p {
+  margin: 5px 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.decision-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.decision-chip {
+  padding: 3px 7px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.decision-chip b {
+  color: var(--cream-dim);
+}
+
+.decision-chip.cash b {
+  color: var(--accent-2);
+}
+
+.decision-chip.morale b {
+  color: var(--green);
+}
+
+.decision-chip.risk b {
+  color: var(--red);
+}
+
+@keyframes decision-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* Chips y tarjetas compartidas */
+
+.task-reqs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 6px;
+}
+
+.req-chip {
+  padding: 2px 6px;
+  background: rgba(125, 189, 212, 0.1);
+  border: 1px solid rgba(125, 189, 212, 0.2);
+  border-radius: 999px;
+  color: #b9dde9;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.req-chip.ok {
+  background: rgba(126, 203, 135, 0.1);
+  border-color: rgba(126, 203, 135, 0.24);
+  color: #bfe7c6;
+}
+
+.req-chip.warn {
+  background: rgba(224, 173, 79, 0.1);
+  border-color: rgba(224, 173, 79, 0.28);
+  color: var(--accent-2);
+}
+
+.req-chip.muted {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--line);
+  color: var(--muted-2);
+}
+
+.due-text {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.decision-list {
+  display: grid;
+  gap: 5px;
+}
+
+.decision-row {
+  padding: 7px 8px;
+  background: rgba(0, 0, 0, 0.14);
+  border-left: 2px solid var(--blue);
+  border-radius: 7px;
+  font-size: 10.5px;
+}
+
+.decision-row.good {
+  border-left-color: var(--green);
+}
+
+.decision-row.warn {
+  border-left-color: var(--accent);
+}
+
+.decision-row.bad {
+  border-left-color: var(--red);
+}
+
+.decision-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--cream-dim);
+}
+
+.decision-row-top span {
+  color: var(--muted-2);
+  font-size: 9.5px;
+}
+
+.decision-row-detail,
+.decision-row-effects {
+  display: block;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.decision-row-effects {
+  margin-top: 2px;
+  color: var(--muted-2);
+  font-size: 9.5px;
+}
+
+.mission-card,
+.field-card,
+.diet-card,
+.plant-card,
+.lender-card,
+.loan-row,
+.trade-card,
+.tool-card,
+.forge-card,
+.structure-card,
+.candidate-card {
+  padding: 10px 11px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.mission-card.cumplida,
+.mission-card.resuelto,
+.diet-card.active,
+.plant-card.known {
+  border-color: rgba(126, 203, 135, 0.28);
+}
+
+.mission-card.fallida,
+.mission-card.danger,
+.mission-card.activo,
+.loan-row.overdue,
+.tool-card.broken {
+  border-color: rgba(228, 122, 99, 0.32);
+}
+
+.mission-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mission-top > div {
+  min-width: 0;
+}
+
+.mission-top strong {
+  display: block;
+  color: var(--cream);
+  font-size: 12px;
+}
+
+.mission-top span {
+  display: block;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+
+.mission-card p,
+.field-card p,
+.diet-card p,
+.plant-card p,
+.lender-card p,
+.trade-card p,
+.structure-card p,
+.candidate-card p {
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.mission-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--muted-2);
+  font-size: 9.5px;
+}
+
+.mission-foot span {
+  color: var(--cream-dim);
+}
+
+.sub-card {
+  margin-bottom: 7px;
+  padding: 7px 9px;
+  background: rgba(0, 0, 0, 0.14);
+  border-radius: var(--radius-sm);
+}
+
+/* Personal */
+
+.worker-card.personal {
+  align-items: flex-start;
+}
+
+.stress-grid {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  align-items: center;
+  gap: 2px 7px;
+  margin-top: 5px;
+  color: var(--muted-2);
+  font-size: 9px;
+}
+
+.learning-note {
+  margin-top: 5px;
+  color: var(--accent-2);
+  font-size: 9.5px;
+}
+
+.candidate-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--cream);
+  font-size: 12px;
+}
+
+.candidate-top span {
+  color: var(--accent-2);
+  font-weight: 800;
+}
+
+.candidate-role {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.candidate-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  margin-top: 5px;
+  color: var(--muted-2);
+  font-size: 9.5px;
+}
+
+/* Equipos y obras */
+
+.equip-label {
+  display: block;
+  margin: 6px 0 3px;
+  color: var(--muted-2);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tool-card select {
+  width: 100%;
+  padding: 5px 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  color: var(--cream-dim);
+  font-size: 10.5px;
+}
+
+/* Reporte compacto */
+
+.report-grid.compact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.report-grid.compact .report-stat {
+  padding: 7px 8px;
+}
+
+.report-grid.compact .report-stat b {
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ */
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -2041,6 +2425,14 @@ input:focus-visible {
 
   .toasts {
     top: 132px;
+  }
+
+  .decision-flash {
+    top: 10px;
+  }
+
+  .report-grid.compact {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

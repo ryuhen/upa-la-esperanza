@@ -13,6 +13,7 @@ const renderer = new Renderer(canvas, game)
 const hud = new HUD(game, renderer)
 
 game.onToast = (text, kind) => hud.toast(text, kind)
+game.onDecision = (record) => hud.showDecision(record)
 game.onGameOver = (report) => hud.showGameOver(report)
 
 if (import.meta.env.DEV) {

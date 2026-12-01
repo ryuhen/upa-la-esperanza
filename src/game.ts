@@ -1,20 +1,82 @@
 import {
+  BANK_DAYS,
+  BANK_LIMIT,
+  BANK_RATE,
   CAMPAIGN_DAYS,
+  CANDIDATE_COUNT,
+  CANDIDATE_REFRESH_DAYS,
+  CONUCO_DISCOUNT,
+  CONUCO_GROWTH_DAYS,
+  CONUCO_PLOTS,
   COW_NAMES,
+  CROP_INFO,
   DAY_SECONDS,
+  DIET_INFO,
+  EVENT_MAX_SECONDS,
+  EVENT_MIN_SECONDS,
   EGG_PRICE,
   HEN_NAMES,
+  HIRING_PROFILES,
+  IRRIGATION_COST,
+  IRRIGATION_FUEL,
   ITEMS,
+  LENDER_INFO,
+  MATERIAL_DURABILITY,
+  NEIGHBOR_DAYS,
+  NEIGHBOR_LIMIT,
+  NEIGHBOR_RATE,
+  HEAT_STRESS_TEMP,
+  PPE_BOTAS_RAIN,
+  PPE_SOMBRERO_TEMP,
+  PLANT_COUNT,
+  PLANT_INFO,
+  PROTECTIVE_TOOLS,
+  RAIN_FATIGUE_RAIN,
+  RELATION_REVEAL_COOLDOWN,
+  RELATION_REVEAL_COST,
+  RELATION_REVEAL_MIN,
+  SNAKE_DAYS,
+  SNAKE_PENALTY,
+  SNAKE_REWARD,
+  WEED_WILDLIFE_THRESHOLD,
+  MAX_ACTIVE_MISSIONS,
+  MAX_CONCURRENT_TASKS,
+  MAX_WORKERS,
+  MEETING_COST,
   MILK_PRICE,
+  MILK_WITHOUT_MILKER,
+  MISSION_INTERVAL_DAYS,
   PAYROLL_INTERVAL,
   PIG_NAMES,
+  PLAN_MISSIONS,
+  QUALIFICATION_INFO,
+  RELATION_GIFT_INTERVAL,
+  RELATION_PRICE_BONUS,
+  RELATION_START,
+  RUSTLER_DAYS,
+  RUSTLER_PENALTY,
+  RUSTLER_REWARD,
   SEASON_LENGTH,
   SIM_STEP,
   START_CASH,
+  STRUCTURE_DEFS,
+  TIGER_DAYS,
+  TIGER_PENALTY,
+  TIGER_REWARD,
+  TOOL_DEFS,
+  TRADE_OFFER_COUNT,
+  TRADE_REFRESH_DAYS,
+  TRADE_SOURCE_INFO,
+  TRAINING_COOLDOWN_DAYS,
+  TRAINING_SALARY_INCREASE,
+  TRAINING_SKILL_GAIN,
   WORKER_SEEDS,
+  trainingCost,
+  trainingDays,
+  workerHireCost,
   type ItemId,
 } from './config'
-import { clamp, currentHour, RNG } from './core'
+import { clamp, currentHour, formatMoney, RNG } from './core'
 import {
   createFarm,
   FarmMap,
@@ -28,18 +90,39 @@ import {
 } from './map'
 import { EquipmentManager, Finance, Inventory, Pathfinder, Weather, seasonName } from './systems'
 import { triggerRandomEvent } from './events'
+import { spawnEventMission, spawnPlanMission } from './missions'
 import {
   T,
   type Animal,
+  type BuiltStructure,
+  type ConucoPlot,
+  type ConstructionProject,
+  type CropKind,
+  type Danger,
   type DayStats,
+  type DecisionRecord,
+  type DietKey,
   type Equipment,
   type LogEntry,
+  type LenderId,
+  type Loan,
   type LogKind,
   type Market,
+  type Mission,
+  type Qualification,
+  type Specialty,
+  type StructureKind,
   type Task,
   type TaskData,
   type TaskType,
+  type Tool,
+  type ToolKind,
+  type ToolMaterial,
+  type TradeOffer,
+  type WildPlant,
+  type WildPlantKind,
   type Worker,
+  type WorkerCandidate,
 } from './types'
 
 export interface GameReport {
@@ -59,7 +142,39 @@ export interface GameReport {
     repairs: number
     fires: number
     animalsLost: number
+    feedBought: number
     payrollLate: number
+    irrigations: number
+    animalsTreated: number
+    fencesRepaired: number
+    fumigations: number
+    harvests: number
+    payrollsPaid: number
+    missionsDone: number
+    missionsFailed: number
+    missionReward: number
+    missionPenalty: number
+    dangersResolved: number
+    dangersFailed: number
+    hires: number
+    trainings: number
+    staffingCost: number
+    fishCaught: number
+    conucoHarvests: number
+    structuresBuilt: number
+    toolsCrafted: number
+    toolsBroken: number
+    loansTaken: number
+    loansPaid: number
+    loanInterest: number
+    debtsLate: number
+    tradesDone: number
+    tradeSavings: number
+    relation: number
+    relationGifts: number
+    relationDonations: number
+    plantsIdentified: number
+    ppeIncidents: number
   }
   morale: number
   notes: string[]
@@ -79,6 +194,18 @@ export class Game {
   animals: Animal[] = []
   workers: Worker[] = []
   tasks: Task[] = []
+  missions: Mission[] = []
+  dangers: Danger[] = []
+  decisions: DecisionRecord[] = []
+  candidates: WorkerCandidate[] = []
+  tools: Tool[] = []
+  structures: BuiltStructure[] = []
+  projects: ConstructionProject[] = []
+  conuco: ConucoPlot[] = []
+  wildPlants: WildPlant[] = []
+  diet: DietKey = 'basica'
+  loans: Loan[] = []
+  tradeOffers: TradeOffer[] = []
   log: LogEntry[] = []
   dayHistory: DayStats[] = []
 
@@ -97,6 +224,18 @@ export class Game {
   payrollDue = false
   lastMeetingDay = -99
   lastTrainingDay = -99
+  lastSkillDrillDay = -99
+  lastRevealDay = -99
+  lastPpeWarningDay = -99
+  nextMissionDay = 1 + MISSION_INTERVAL_DAYS
+  nextCandidateDay = 1 + CANDIDATE_REFRESH_DAYS
+  nextTradeDay = 1 + TRADE_REFRESH_DAYS
+  lastStaffWarningDay = -99
+  lastGardenDay = 0
+  lastGiftDay = 0
+  neighborRelation = RELATION_START
+  milkBonusDays = 0
+  milkBonusMultiplier = 1
 
   market: Market = { milkPrice: MILK_PRICE, eggPrice: EGG_PRICE, feedPriceMod: 1 }
 
@@ -118,9 +257,41 @@ export class Game {
     animalsLost: 0,
     feedBought: 0,
     payrollLate: 0,
+    irrigations: 0,
+    animalsTreated: 0,
+    fencesRepaired: 0,
+    fumigations: 0,
+    harvests: 0,
+    payrollsPaid: 0,
+    missionsDone: 0,
+    missionsFailed: 0,
+    missionReward: 0,
+    missionPenalty: 0,
+    hires: 0,
+    trainings: 0,
+    staffingCost: 0,
+    dangersResolved: 0,
+    dangersFailed: 0,
+    fishCaught: 0,
+    conucoHarvests: 0,
+    structuresBuilt: 0,
+    toolsCrafted: 0,
+    toolsBroken: 0,
+    loansTaken: 0,
+    loansPaid: 0,
+    loanInterest: 0,
+    debtsLate: 0,
+    tradesDone: 0,
+    tradeSavings: 0,
+    relation: RELATION_START,
+    relationGifts: 0,
+    relationDonations: 0,
+    plantsIdentified: 0,
+    ppeIncidents: 0,
   }
 
   onToast?: (text: string, kind: LogKind) => void
+  onDecision?: (record: DecisionRecord) => void
   onGameOver?: (report: GameReport) => void
 
   private accumulator = 0
@@ -144,7 +315,13 @@ export class Game {
     this.spawnWorkers()
     this.spawnAnimals()
     this.seedInventory()
+    this.seedTools()
+    this.seedWildPlants()
+    this.seedConuco()
     this.seedProblems()
+    this.rollCandidates()
+    this.rollTradeOffers()
+    spawnPlanMission(this)
 
     this.addLog('info', 'Llegas a la UPA La Esperanza: una finca con potencial, pero con cuentas atrasadas y equipos cansados.')
     this.addLog('info', 'Objetivo: completar 30 días de gestión, pagar la nómina y entregar la unidad en verde.')
@@ -204,6 +381,73 @@ export class Game {
     return this.animals.filter((a) => a.homeZone === zoneId && a.rotateTo < 0)
   }
 
+  get assignedTaskCount(): number {
+    return this.tasks.filter((t) => t.workerId !== null).length
+  }
+
+  get milkers(): Worker[] {
+    return this.workers.filter((w) => w.qualification === 'ordeñador' && !w.learning)
+  }
+
+  get milkStaffed(): boolean {
+    return this.milkers.length > 0
+  }
+
+  get relationBonus(): number {
+    return clamp(this.neighborRelation / 100, 0, 1) * RELATION_PRICE_BONUS
+  }
+
+  hasQualification(qualification: Qualification): boolean {
+    return this.workers.some((w) => w.qualification === qualification && !w.learning)
+  }
+
+  toolForWorker(worker: Worker): Tool | null {
+    return this.tools.find((t) => t.id === worker.toolId && t.durability > 0) ?? null
+  }
+
+  gearForWorker(worker: Worker): Tool | null {
+    return this.tools.find((t) => t.id === worker.gearToolId && t.durability > 0) ?? null
+  }
+
+  workerHasGear(worker: Worker, kind: ToolKind): boolean {
+    return this.gearForWorker(worker)?.kind === kind
+  }
+
+  /** Devuelve la falta de protección que sufre el peón con el clima actual. */
+  weatherGearMissing(worker: Worker): string | null {
+    const gear = this.gearForWorker(worker)
+    const canopy = this.structures.some((s) => s.kind === 'caney')
+    if (this.weather.temp >= PPE_SOMBRERO_TEMP && !canopy && gear?.kind !== 'sombrero') {
+      return 'sombrero'
+    }
+    if (this.weather.rain >= PPE_BOTAS_RAIN && gear?.kind !== 'botas' && gear?.kind !== 'capa') {
+      return 'botas'
+    }
+    return null
+  }
+
+  get weedPressure(): number {
+    let total = 0
+    let count = 0
+    for (const z of this.map.zones) {
+      if (z.kind !== 'pasture' && z.kind !== 'crop') continue
+      total += this.map.zoneStats(z.id).weeds
+      count++
+    }
+    return count ? total / count : 0
+  }
+
+  get snakeRisk(): number {
+    const weeds = this.weedPressure
+    const attract = this.wildPlants.some((p) => p.kind === 'serpientes')
+    const repel = this.wildPlants.some((p) => p.kind === 'repelente' && p.known)
+    return clamp((weeds > WEED_WILDLIFE_THRESHOLD ? (weeds - WEED_WILDLIFE_THRESHOLD) * 1.4 : 0) + (attract ? 0.18 : 0) - (repel ? 0.3 : 0), 0, 1)
+  }
+
+  nextEntityId(): number {
+    return this.nextId++
+  }
+
   addLog(kind: LogKind, text: string): void {
     this.log.push({ day: this.day, time: this.dayTime, text, kind })
     if (this.log.length > 240) this.log.shift()
@@ -211,6 +455,104 @@ export class Game {
 
   toast(text: string, kind: LogKind = 'info'): void {
     this.onToast?.(text, kind)
+  }
+
+  /** Registra una decisión del jugador con su efecto concreto para hacerlo visible. */
+  recordDecision(
+    label: string,
+    detail: string,
+    cash: number,
+    morale: number,
+    risk: number,
+    kind: LogKind = 'info',
+  ): void {
+    const record: DecisionRecord = {
+      day: this.day,
+      time: this.dayTime,
+      label,
+      detail,
+      cash,
+      morale,
+      risk,
+      kind,
+    }
+    this.decisions.unshift(record)
+    if (this.decisions.length > 10) this.decisions.pop()
+    this.onDecision?.(record)
+  }
+
+  taskRequirement(task: Task): Qualification | null {
+    switch (task.type) {
+      case 'atender_animal':
+        return 'veterinario'
+      case 'fumigar':
+        return 'exterminador'
+      case 'desatascar':
+      case 'drenar':
+      case 'reparar_equipo':
+        return 'operador'
+      case 'cazar_tigre':
+      case 'cazar_serpiente':
+        return 'cazador'
+      case 'patrullar':
+        return 'vigilante'
+      case 'investigar_planta': {
+        const plant = this.wildPlants.find((p) => p.id === task.data.plantId)
+        return plant ? PLANT_INFO[plant.kind].researcher : 'jardinero'
+      }
+      default:
+        return null
+    }
+  }
+
+  taskTool(task: Task): ToolKind | null {
+    switch (task.type) {
+      case 'desmalezar':
+      case 'cosechar':
+        return 'machete'
+      case 'drenar':
+      case 'incendio':
+        return 'pala'
+      case 'reparar_cerca':
+      case 'reparar_equipo':
+        return 'martillo'
+      case 'fumigar':
+        return 'fumigador'
+      default:
+        return null
+    }
+  }
+
+  canWorkerDo(worker: Worker, task: Task): boolean {
+    if (worker.learning || worker.taskId !== null) return false
+    const need = this.taskRequirement(task)
+    if (need && worker.qualification !== need) return false
+    const tool = this.taskTool(task)
+    if (tool) {
+      const equipped = this.toolForWorker(worker)
+      if (!equipped || equipped.kind !== tool) return false
+    }
+    if (this.weather.temp >= PPE_SOMBRERO_TEMP + 2) {
+      const shade = this.structures.some((s) => s.kind === 'caney')
+      if (!shade && !this.workerHasGear(worker, 'sombrero')) return false
+    }
+    if (this.weather.rain >= PPE_BOTAS_RAIN + 0.2) {
+      const gear = this.gearForWorker(worker)
+      if (!gear || (gear.kind !== 'botas' && gear.kind !== 'capa')) return false
+    }
+    return true
+  }
+
+  busyWorkerCount(): number {
+    return this.workers.filter((w) => w.taskId !== null || w.state === 'aprendiendo').length
+  }
+
+  activeMissions(): Mission[] {
+    return this.missions.filter((m) => m.status === 'activa')
+  }
+
+  activeDangers(): Danger[] {
+    return this.dangers.filter((d) => d.status === 'activo')
   }
 
   start(): void {
@@ -260,6 +602,7 @@ export class Game {
 
     this.weather.update(this.dayTime, this.droughtDays > 0, this.floodDays > 0)
     this.simulateTerrain(dt)
+    this.updateEnvironmentalStrain(dt)
     this.simulateAnimals(dt)
     this.simulateWorkers(dt)
     this.simulateFire(dt)
@@ -269,6 +612,7 @@ export class Game {
     if (this.assignTimer >= 0.8) {
       this.assignTimer = 0
       this.autoAssignTasks()
+      this.updateMissions()
     }
 
     this.scanTimer += dt
@@ -279,7 +623,7 @@ export class Game {
 
     this.eventTimer -= dt
     if (this.eventTimer <= 0) {
-      this.eventTimer = this.rng.range(14, 26)
+      this.eventTimer = this.rng.range(EVENT_MIN_SECONDS, EVENT_MAX_SECONDS)
       this.triggerEvent()
     }
 
@@ -355,6 +699,33 @@ export class Game {
     this.applyDailyWear()
     this.updateMorale()
     this.handlePayroll()
+    this.updateTraining()
+    this.completeProjects()
+    this.harvestConuco()
+    this.applyFishAndGarden()
+    this.applyDiet()
+    this.resolveExpiredMissions()
+    this.resolveExpiredDangers()
+    this.handleLoans()
+    this.maybeGift()
+
+    if (this.milkBonusDays > 0) {
+      this.milkBonusDays--
+      if (this.milkBonusDays === 0) this.addLog('info', 'Terminó el precio especial del comprador de leche.')
+    }
+    if (this.day >= this.nextMissionDay) {
+      if (spawnPlanMission(this)) this.nextMissionDay = this.day + MISSION_INTERVAL_DAYS
+      else this.nextMissionDay = this.day + 2
+    }
+    if (this.day >= this.nextCandidateDay) {
+      this.rollCandidates()
+      this.nextCandidateDay = this.day + CANDIDATE_REFRESH_DAYS
+    }
+    if (this.day >= this.nextTradeDay) {
+      this.rollTradeOffers()
+      this.nextTradeDay = this.day + TRADE_REFRESH_DAYS
+    }
+    this.updateStaffingAlerts()
 
     if (this.droughtDays > 0) this.addLog('bad', 'La sequía persiste: el pasto y los bebederos están bajo presión.')
     if (this.floodDays > 0) this.addLog('bad', 'El agua sigue acumulándose: caminos y potreros encharcados.')
@@ -371,7 +742,8 @@ export class Game {
 
     if (this.milkToday > 0.1) {
       if (camion) {
-        const revenue = this.milkToday * this.market.milkPrice
+        const price = this.market.milkPrice * (this.milkBonusDays > 0 ? this.milkBonusMultiplier : 1)
+        const revenue = this.milkToday * price
         this.finance.income(revenue, `Venta de leche (${this.milkToday.toFixed(1)} L)`, this.day, this.dayTime)
         this.stats.milkSold += this.milkToday
         this.addLog('good', `Se vendieron ${this.milkToday.toFixed(1)} L de leche por $${revenue.toFixed(0)}.`)
@@ -391,6 +763,8 @@ export class Game {
         this.stats.wasteValue += this.eggsToday * this.market.eggPrice
       }
     }
+
+    this.updateMissions()
 
     const morale = this.avgMorale()
     this.dayHistory.push({
@@ -446,7 +820,11 @@ export class Game {
     if (need <= 0) return
 
     let obtained = 0
-    const conc = this.inventory.consume('concentrado', need)
+    const fish = this.inventory.consume('pescado', need * 0.4)
+    obtained += fish.qty
+    if (fish.qty > 0) this.addLog('info', `Se usaron ${fish.qty.toFixed(0)} kg de pescado del río en la ración.`)
+
+    const conc = this.inventory.consume('concentrado', need - obtained)
     obtained += conc.qty
     if (obtained < need - 0.001) {
       const heno = this.inventory.consume('heno', (need - obtained) * 1.5)
@@ -485,19 +863,23 @@ export class Game {
 
   private updateMorale(): void {
     const backlog = this.tasks.length
+    const structureBonus =
+      (this.structures.some((s) => s.kind === 'plaza') ? 1 : 0) +
+      (this.structures.some((s) => s.kind === 'casa') ? 2 : 0)
     for (const w of this.workers) {
       if (backlog > 6) w.morale -= 0.7
       else w.morale += 0.5
       if (this.payrollDue) w.morale -= 1.6
-      w.morale = clamp(w.morale, 0, 100)
+      w.morale = clamp(w.morale + structureBonus, 0, 100)
     }
     if (this.rng.chance(0.35)) this.maybeResign()
   }
 
   private maybeResign(): void {
     if (this.workers.length <= 1) return
+    const casa = this.structures.some((s) => s.kind === 'casa')
     for (const w of this.workers) {
-      if (w.morale < 22 && this.rng.chance(0.14)) {
+      if (w.morale < 22 && this.rng.chance(casa ? 0.07 : 0.14)) {
         this.removeWorker(w)
         this.addLog('bad', `${w.name} renunció: la moral y el pago atrasado pasaron factura.`)
         this.toast(`${w.name} renunció`, 'bad')
@@ -548,6 +930,12 @@ export class Game {
         taskId: null,
         state: 'idle',
         note: s.note,
+        qualification: s.qualification,
+        learning: null,
+        toolId: null,
+        gearToolId: null,
+        heatStress: 0,
+        rainFatigue: 0,
       })
     })
   }
@@ -613,6 +1001,60 @@ export class Game {
     this.inventory.add('vacuna', 3, 15, this.day, this.day + 18)
     this.inventory.add('combustible', 70, 1.2, this.day, this.day + 180)
     this.inventory.add('medicamento', 2, 20, this.day, this.day + 25)
+    this.inventory.add('madera', 20, 2.25, this.day, this.day + 365)
+    this.inventory.add('hierro', 15, 6, this.day, this.day + 365)
+  }
+
+  private seedTools(): void {
+    const add = (kind: ToolKind, material: ToolMaterial, workerIndex: number): void => {
+      const max = MATERIAL_DURABILITY[material]
+      const tool: Tool = {
+        id: this.nextId++,
+        kind,
+        material,
+        durability: max,
+        maxDurability: max,
+        workerId: null,
+        slot: PROTECTIVE_TOOLS.includes(kind) ? 'proteccion' : 'trabajo',
+      }
+      this.tools.push(tool)
+      const worker = this.workers[workerIndex]
+      if (worker) {
+        tool.workerId = worker.id
+        if (tool.slot === 'proteccion') worker.gearToolId = tool.id
+        else worker.toolId = tool.id
+      }
+    }
+    add('machete', 'hierro', 2)
+    add('martillo', 'hierro', 4)
+    add('pala', 'madera', 0)
+    add('fumigador', 'hierro', 1)
+    add('sombrero', 'madera', 0)
+    add('botas', 'hierro', 2)
+  }
+
+  private seedWildPlants(): void {
+    const kinds: WildPlantKind[] = ['cuerda', 'medicinal', 'condimento', 'nutritiva', 'serpientes', 'repelente']
+    const zones = this.map.zones.filter((z) => z.kind === 'pasture' || z.kind === 'crop')
+    for (let i = 0; i < Math.min(PLANT_COUNT, kinds.length); i++) {
+      const zone = zones[i % zones.length]
+      const spot = this.map.walkableInZone(zone.id, this.rng, true)
+      this.wildPlants.push({
+        id: this.nextId++,
+        kind: kinds[i],
+        known: false,
+        zoneId: zone.id,
+        x: spot.x,
+        y: spot.y,
+        foundDay: this.day,
+      })
+    }
+  }
+
+  private seedConuco(): void {
+    for (let i = 0; i < CONUCO_PLOTS; i++) {
+      this.conuco.push({ id: this.nextId++, crop: null, plantedDay: 0, readyDay: 0, seedCost: 0 })
+    }
   }
 
   private seedProblems(): void {
@@ -820,6 +1262,9 @@ export class Game {
       }
     }
 
+    if (this.structures.some((s) => s.kind === 'jaula_cerdos') && a.kind === 'cerdo') {
+      a.stress = clamp(a.stress - 4, 0, 100)
+    }
     if (a.kind === 'cerdo' && this.weather.temp > 28.5 && a.stress > 35) {
       const spot = this.findSpot(a.homeZone, (_x, _y, i) => m.mud[i] > 0.28)
       if (spot) {
@@ -987,8 +1432,60 @@ export class Game {
   /* Trabajadores                                                        */
   /* ------------------------------------------------------------------ */
 
+  private updateEnvironmentalStrain(dt: number): void {
+    const dts = dt / DAY_SECONDS
+    const heat = Math.max(0, this.weather.temp - HEAT_STRESS_TEMP) / 8
+    const rain = this.weather.rain
+    const canopy = this.structures.some((s) => s.kind === 'caney')
+    let warned = false
+    for (const w of this.workers) {
+      const gear = this.gearForWorker(w)
+      const missing = this.weatherGearMissing(w)
+      const protectedHeat = canopy || gear?.kind === 'sombrero'
+      const wetProtected = gear?.kind === 'botas' || gear?.kind === 'capa'
+      const wet = Math.max(0, rain - RAIN_FATIGUE_RAIN)
+      const heatGain = (heat * (protectedHeat ? 8 : 20) + (missing === 'sombrero' ? 16 : 0)) * dts
+      const rainGain =
+        (wet * (wetProtected ? 8 : 18) + (missing === 'botas' ? 18 : 0)) * dts
+      w.heatStress = clamp(w.heatStress + heatGain - (heat > 0 ? 2 : 14) * dts, 0, 100)
+      w.rainFatigue = clamp(w.rainFatigue + rainGain - (wet > 0 ? 2 : 14) * dts, 0, 100)
+      if (w.heatStress > 72 || w.rainFatigue > 72) {
+        w.morale = clamp(w.morale - 1.2 * dts, 0, 100)
+      }
+      if (missing && w.taskId !== null && this.rng.chance(dt * 0.012)) {
+        this.stats.ppeIncidents++
+        warned = true
+      }
+      if (gear && (heat > 0 || rain > 0)) {
+        gear.durability -= dts * 0.35
+        if (gear.durability <= 0) {
+          gear.durability = 0
+          w.gearToolId = null
+          gear.workerId = null
+          this.addLog('warn', `Se rompió el equipo de protección de ${w.name}.`)
+          this.recordDecision(
+            `Rotura de protección de ${w.name}`,
+            'El sombrero, botas o capa dejó de proteger: hay que forjar o comprar uno nuevo.',
+            0,
+            -1,
+            1,
+            'bad',
+          )
+        }
+      }
+    }
+    if (warned && this.day - this.lastPpeWarningDay >= 1) {
+      this.lastPpeWarningDay = this.day
+      this.addLog('warn', 'Parte del equipo trabaja sin protección adecuada: calor o lluvia reducen el rendimiento.')
+    }
+  }
+
   private simulateWorkers(dt: number): void {
     for (const w of this.workers) {
+      if (w.learning) {
+        w.state = 'aprendiendo'
+        continue
+      }
       if (w.taskId === null) {
         w.state = 'idle'
         continue
@@ -1014,6 +1511,8 @@ export class Game {
         }
 
         let rate = w.skill * (0.55 + w.morale / 120) * 1.55
+        if (this.structures.some((s) => s.kind === 'caney')) rate *= 1.15
+        rate *= clamp(1 - (w.heatStress + w.rainFatigue) / 240, 0.45, 1)
         if (task.type === 'drenar' || task.type === 'desatascar') {
           rate *= this.equipment.operational('tractor') ? 1.35 : 0.55
         }
@@ -1123,6 +1622,7 @@ export class Game {
   private simulateProduction(dt: number): void {
     const dts = dt / DAY_SECONDS
     const ord = this.equipment.operational('ordenadora') ? 1 : 0.5
+    const staff = this.milkStaffed ? 1 : MILK_WITHOUT_MILKER
     for (const a of this.animals) {
       if (a.kind === 'vaca' && !a.sick) {
         const q = clamp(
@@ -1130,9 +1630,10 @@ export class Game {
           0,
           1.15,
         )
-        this.milkToday += 16 * q * ord * dts
+        this.milkToday += 16 * q * ord * staff * dts
       } else if (a.kind === 'gallina' && !a.sick) {
-        this.eggsToday += 0.85 * (a.health / 100) * dts
+        const gallinero = this.structures.some((s) => s.kind === 'gallinero') ? 1.15 : 1
+        this.eggsToday += 0.85 * (a.health / 100) * gallinero * dts
       }
     }
   }
@@ -1155,6 +1656,7 @@ export class Game {
       cost?: number
       data?: TaskData
       title?: string
+      dueDay?: number
     } = {},
   ): Task {
     const zoneId = this.map.zoneAt(x, y)
@@ -1165,6 +1667,13 @@ export class Game {
       if (t.type !== type) continue
       if (type === 'reparar_equipo' && t.data.equipmentId === data.equipmentId) return t
       if (type === 'atender_animal' && t.data.animalId === data.animalId) return t
+      if (
+        (type === 'cazar_tigre' || type === 'patrullar' || type === 'cazar_serpiente') &&
+        t.data.dangerId === data.dangerId
+      ) {
+        return t
+      }
+      if (type === 'investigar_planta' && t.data.plantId === data.plantId) return t
       if (
         (type === 'desmalezar' || type === 'drenar' || type === 'fumigar') &&
         t.data.zoneId === zoneId
@@ -1239,6 +1748,29 @@ export class Game {
         work = 9
         priority = 1
         break
+      case 'cazar_tigre':
+        title = 'Cazar tigre · amenaza al rebaño'
+        work = 10
+        priority = 0
+        break
+      case 'patrullar':
+        title = 'Patrullar el perímetro'
+        work = 8
+        priority = 0
+        break
+      case 'cazar_serpiente':
+        title = 'Retirar serpiente de la maleza'
+        work = 7
+        priority = 0
+        break
+      case 'investigar_planta': {
+        const plant = this.wildPlants.find((p) => p.id === data.plantId)
+        const info = plant ? PLANT_INFO[plant.kind] : null
+        title = `Investigar ${info ? info.hidden.toLowerCase() : 'planta silvestre'}`
+        work = 7
+        priority = 1
+        break
+      }
     }
 
     const task: Task = {
@@ -1255,6 +1787,7 @@ export class Game {
       cost: opts.cost ?? cost,
       data,
       createdAt: this.day * DAY_SECONDS + this.dayTime,
+      dueDay: opts.dueDay,
     }
     this.tasks.push(task)
     this.addLog(task.priority === 0 ? 'warn' : 'info', `Nueva tarea: ${task.title}`)
@@ -1264,18 +1797,21 @@ export class Game {
 
   private autoAssignTasks(): void {
     if (!this.autoAssign) return
-    const idle = this.workers.filter((w) => w.taskId === null)
+    let slots = MAX_CONCURRENT_TASKS - this.assignedTaskCount
+    if (slots <= 0) return
+    const idle = this.workers.filter((w) => w.taskId === null && !w.learning)
     if (!idle.length) return
     const pending = this.tasks
       .filter((t) => t.workerId === null)
       .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt)
 
     for (const task of pending) {
-      if (!idle.length) break
+      if (!idle.length || slots <= 0) break
       let best = -1
       let bestScore = -Infinity
       for (let i = 0; i < idle.length; i++) {
         const w = idle[i]
+        if (!this.canWorkerDo(w, task)) continue
         const dist = Math.hypot(w.x - task.x, w.y - task.y)
         let score = w.skill * 0.8 + (w.morale / 100) * 0.3 - dist * 0.018
         if (task.type === 'atender_animal' && w.skill >= 0.95) score += 1.2
@@ -1288,7 +1824,7 @@ export class Game {
       }
       if (best >= 0) {
         const w = idle.splice(best, 1)[0]
-        this.assignWorkerToTask(w, task)
+        if (this.assignWorkerToTask(w, task)) slots--
       }
     }
   }
@@ -1315,12 +1851,21 @@ export class Game {
   assignTask(taskId: number): boolean {
     const task = this.tasks.find((t) => t.id === taskId)
     if (!task) return false
-    const idle = this.workers.filter((w) => w.taskId === null)
-    if (!idle.length) {
-      this.toast('No hay trabajadores libres', 'warn')
+    if (this.assignedTaskCount >= MAX_CONCURRENT_TASKS) {
+      this.toast(`Solo ${MAX_CONCURRENT_TASKS} tareas pueden ejecutarse a la vez`, 'warn')
       return false
     }
-    const w = idle[0]
+    const idle = this.workers
+      .filter((w) => w.taskId === null && !w.learning)
+      .sort((a, b) => b.skill - a.skill)
+    const w = idle.find((worker) => this.canWorkerDo(worker, task))
+    if (!w) {
+      const need = this.taskRequirement(task)
+      const tool = this.taskTool(task)
+      const missing = need ? QUALIFICATION_INFO[need].label : tool ? `herramienta ${tool}` : 'personal disponible'
+      this.toast(`Nadie puede hacer esa tarea: falta ${missing}`, 'warn')
+      return false
+    }
     return this.assignWorkerToTask(w, task)
   }
 
@@ -1339,6 +1884,7 @@ export class Game {
     switch (task.type) {
       case 'reparar_cerca':
         m.repairFenceArea(task.x, task.y)
+        this.stats.fencesRepaired++
         break
       case 'desmalezar':
         this.clearWeeds(zoneId, 0.5)
@@ -1363,6 +1909,7 @@ export class Game {
           a.sick = false
           a.health = Math.min(100, a.health + 35)
           a.stress = Math.max(0, a.stress - 25)
+          this.stats.animalsTreated++
           this.addLog('good', `${a.name} fue atendido y evoluciona favorablemente.`)
         }
         break
@@ -1381,12 +1928,14 @@ export class Game {
           }
         }
         this.inventory.add('heno', 130, 0.08, this.day, this.day + 45)
+        this.stats.harvests++
         this.addLog('good', 'Cosecha de maíz: 130 kg de forraje entran al almacén.')
         break
       }
       case 'fumigar':
         this.clearWeeds(zoneId, 0.6)
         this.inventory.consume('herbicida', 1)
+        this.stats.fumigations++
         break
       case 'desatascar': {
         const tr = this.equipment.get('tractor')
@@ -1396,6 +1945,16 @@ export class Game {
         this.addLog('good', 'El tractor fue liberado del barro y vuelve a estar operativo.')
         break
       }
+      case 'cazar_tigre':
+      case 'patrullar':
+      case 'cazar_serpiente':
+        this.resolveDanger(task.data.dangerId ?? -1)
+        break
+      case 'investigar_planta': {
+        const plant = this.wildPlants.find((p) => p.id === task.data.plantId)
+        if (plant) this.completePlantResearch(plant)
+        break
+      }
     }
 
     if (task.cost > 0) {
@@ -1403,6 +1962,7 @@ export class Game {
     }
 
     const assigned = this.workers.find((w) => w.id === task.workerId) ?? worker
+    this.wearTool(assigned ?? worker, task)
     if (assigned) {
       assigned.taskId = null
       assigned.state = 'idle'
@@ -1413,6 +1973,21 @@ export class Game {
     this.tasksDoneToday++
     this.addLog('good', `Completado: ${task.title}`)
     this.toast(`✔ ${task.title}`, 'good')
+    if (
+      task.type !== 'cazar_tigre' &&
+      task.type !== 'patrullar' &&
+      task.type !== 'cazar_serpiente' &&
+      task.type !== 'investigar_planta'
+    ) {
+      this.recordDecision(
+        `Completar: ${task.title}`,
+        `Tarea cerrada; el equipo sube 1.5 de moral.${task.cost > 0 ? ` Insumo y jornal: ${formatMoney(task.cost)}.` : ''}`,
+        -task.cost,
+        1.5,
+        0,
+        'good',
+      )
+    }
     this.map.refreshVisuals()
   }
 
@@ -1579,6 +2154,10 @@ export class Game {
     const def = ITEMS[item]
     let price = def.price
     if (item === 'concentrado' || item === 'heno') price *= this.market.feedPriceMod
+    const conucoDiscount =
+      this.hasQualification('conuquero') &&
+      (item === 'concentrado' || item === 'heno' || item === 'verdura')
+    if (conucoDiscount) price *= 1 - CONUCO_DISCOUNT
     price = Math.round(price)
     if (!this.finance.canAfford(price)) {
       this.toast('Caja insuficiente para esa compra', 'bad')
@@ -1592,6 +2171,14 @@ export class Game {
       `Compra: ${def.pack} ${def.unit} de ${def.name} por $${price} (vence el día ${this.day + def.expiryDays}).`,
     )
     this.toast(`Comprado: ${def.name}`, 'good')
+    this.recordDecision(
+      `Comprar ${def.name}`,
+      `${def.pack} ${def.unit} por ${formatMoney(price)}${conucoDiscount ? ' con descuento del conuco' : ''}; vence el D${this.day + def.expiryDays}.`,
+      -price,
+      0,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1614,6 +2201,14 @@ export class Game {
     this.equipment.maintain(eq)
     this.addLog('good', `Mantenimiento preventivo de ${eq.name} (integridad ${eq.integrity.toFixed(0)}%).`)
     this.toast(`Mantenimiento: ${eq.name}`, 'good')
+    this.recordDecision(
+      `Mantener ${eq.name}`,
+      `${formatMoney(eq.maintenanceCost)} para evitar fallas; integridad ahora ${eq.integrity.toFixed(0)}%.`,
+      -eq.maintenanceCost,
+      0,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1626,9 +2221,20 @@ export class Game {
     }
     this.finance.spend(eq.repairCost, `Reparación: ${eq.name}`, this.day, this.dayTime)
     this.equipment.repair(eq)
+    for (const task of [...this.tasks]) {
+      if (task.type === 'reparar_equipo' && task.data.equipmentId === eq.id) this.cancelTask(task.id)
+    }
     this.stats.repairs++
     this.addLog('good', `Reparación correctiva de ${eq.name} por $${eq.repairCost}.`)
     this.toast(`${eq.name} reparada`, 'good')
+    this.recordDecision(
+      `Reparar ${eq.name}`,
+      `${formatMoney(eq.repairCost)} devuelven el equipo a servicio y evitan mermas.`,
+      -eq.repairCost,
+      0,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1641,8 +2247,19 @@ export class Game {
     }
     this.finance.spend(eq.replaceCost, `Reposición: ${eq.name}`, this.day, this.dayTime)
     this.equipment.replace(eq)
+    for (const task of [...this.tasks]) {
+      if (task.type === 'reparar_equipo' && task.data.equipmentId === eq.id) this.cancelTask(task.id)
+    }
     this.addLog('good', `Se repuso ${eq.name} por $${eq.replaceCost}.`)
     this.toast(`Equipo repuesto: ${eq.name}`, 'good')
+    this.recordDecision(
+      `Reponer ${eq.name}`,
+      `${formatMoney(eq.replaceCost)} por una unidad nueva; se elimina el riesgo de falla recurrente.`,
+      -eq.replaceCost,
+      1,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1658,6 +2275,15 @@ export class Game {
     this.nextPayrollDay += PAYROLL_INTERVAL
     this.addLog('good', `Nómina pagada: $${total.toFixed(0)}. El equipo recupera confianza.`)
     this.toast('Nómina pagada', 'good')
+    this.stats.payrollsPaid++
+    this.recordDecision(
+      'Pagar la nómina',
+      `${formatMoney(total)} a ${this.workers.length} trabajadores; +9 de moral y se evita el atraso.`,
+      -total,
+      9,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1666,21 +2292,30 @@ export class Game {
       this.toast('Ya hubo una reunión esta semana', 'info')
       return false
     }
-    if (!this.finance.canAfford(60)) {
+    if (!this.finance.canAfford(MEETING_COST)) {
       this.toast('Caja insuficiente para la reunión', 'bad')
       return false
     }
-    this.finance.spend(60, 'Reunión motivacional', this.day, this.dayTime)
+    this.finance.spend(MEETING_COST, 'Reunión motivacional', this.day, this.dayTime)
     this.lastMeetingDay = this.day
     for (const w of this.workers) w.morale = clamp(w.morale + 8, 0, 100)
     this.addLog('good', 'Reunión motivacional: el equipo sube la moral y aclara prioridades.')
     this.toast('Moral del equipo mejorada', 'good')
+    this.recordDecision(
+      'Reunión motivacional',
+      `${formatMoney(MEETING_COST)}; +8 de moral y prioridades más claras.`,
+      -MEETING_COST,
+      8,
+      0,
+      'good',
+    )
     return true
   }
 
+  /** Práctica breve de habilidad; distinta de la escuela rural que cambia cualificación. */
   doTraining(): boolean {
-    if (this.day - this.lastTrainingDay < 4) {
-      this.toast('La capacitación ya se realizó hace poco', 'info')
+    if (this.day - this.lastSkillDrillDay < 4) {
+      this.toast('La práctica breve ya se realizó hace poco', 'info')
       return false
     }
     if (!this.finance.canAfford(140)) {
@@ -1689,11 +2324,21 @@ export class Game {
     }
     const target = [...this.workers].sort((a, b) => a.skill - b.skill)[0]
     if (!target) return false
-    this.finance.spend(140, 'Capacitación', this.day, this.dayTime)
+    this.finance.spend(140, 'Práctica breve', this.day, this.dayTime)
     target.skill = clamp(target.skill + 0.05, 0, 1)
-    this.lastTrainingDay = this.day
-    this.addLog('good', `Capacitación para ${target.name}: habilidad ${(target.skill * 100).toFixed(0)}%.`)
-    this.toast(`Capacitación: ${target.name}`, 'good')
+    this.lastSkillDrillDay = this.day
+    this.stats.trainings++
+    this.stats.staffingCost += 140
+    this.addLog('good', `Práctica breve para ${target.name}: habilidad ${(target.skill * 100).toFixed(0)}%.`)
+    this.toast(`Práctica: ${target.name}`, 'good')
+    this.recordDecision(
+      `Práctica breve de ${target.name}`,
+      `${formatMoney(140)}; habilidad ${(target.skill * 100).toFixed(0)}%. No cambia su cualificación.`,
+      -140,
+      0,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1704,16 +2349,16 @@ export class Game {
       this.toast('La bomba está averiada: no hay agua a presión', 'bad')
       return false
     }
-    if (this.inventory.total('combustible') < 12) {
-      this.toast('No hay combustible suficiente (12 L)', 'bad')
+    if (this.inventory.total('combustible') < IRRIGATION_FUEL) {
+      this.toast(`No hay combustible suficiente (${IRRIGATION_FUEL} L)`, 'bad')
       return false
     }
-    if (!this.finance.canAfford(6)) {
+    if (!this.finance.canAfford(IRRIGATION_COST)) {
       this.toast('Caja insuficiente para el jornal de riego', 'bad')
       return false
     }
-    this.inventory.consume('combustible', 12)
-    this.finance.spend(6, 'Jornal de riego', this.day, this.dayTime)
+    this.inventory.consume('combustible', IRRIGATION_FUEL)
+    this.finance.spend(IRRIGATION_COST, 'Jornal de riego', this.day, this.dayTime)
     this.equipment.use('bomba', 0.8)
     for (let y = z.y; y < z.y + z.h; y++) {
       for (let x = z.x; x < z.x + z.w; x++) {
@@ -1726,6 +2371,15 @@ export class Game {
     }
     this.addLog('info', `Riego aplicado en ${z.name}: humedad del suelo recuperada.`)
     this.toast(`Riego: ${z.name}`, 'good')
+    this.stats.irrigations++
+    this.recordDecision(
+      `Irrigar ${z.name}`,
+      `${IRRIGATION_FUEL} L de combustible y ${formatMoney(IRRIGATION_COST)} de jornal; sube la humedad y baja el riesgo de sequía.`,
+      -IRRIGATION_COST,
+      0,
+      0,
+      'good',
+    )
     return true
   }
 
@@ -1748,7 +2402,1041 @@ export class Game {
     }
     this.addLog('info', `Orden de traslado del rebaño hacia ${z.name}. El pastoreo anterior queda en descanso.`)
     this.toast(`Rebaño en camino a ${z.name}`, 'good')
+    this.recordDecision(
+      `Rotar rebaño a ${z.name}`,
+      `${moved} vaca(s) se trasladan; el potrero anterior descansa y baja la presión de maleza y parásitos.`,
+      0,
+      0,
+      0,
+      'good',
+    )
     return moved
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Personal, capacitación y misiones                                   */
+  /* ------------------------------------------------------------------ */
+
+  private changeMorale(amount: number): void {
+    for (const w of this.workers) w.morale = clamp(w.morale + amount, 0, 100)
+  }
+
+  private cancelTask(taskId: number): void {
+    const task = this.tasks.find((t) => t.id === taskId)
+    if (!task) return
+    if (task.workerId !== null) {
+      const worker = this.workers.find((w) => w.id === task.workerId)
+      if (worker) {
+        worker.taskId = null
+        if (!worker.learning) worker.state = 'idle'
+      }
+    }
+    this.tasks = this.tasks.filter((t) => t.id !== taskId)
+  }
+
+  private profileAvailable(profile: (typeof HIRING_PROFILES)[number]): boolean {
+    switch (profile.demand) {
+      case 'siempre':
+        return true
+      case 'zafra':
+        return this.weather.season === 0
+      case 'plaga':
+        return this.tasks.some((t) => t.type === 'fumigar')
+      case 'tigre':
+        return this.activeDangers().some((d) => d.kind === 'tigre' || d.kind === 'serpiente')
+      case 'robo':
+        return this.activeDangers().some((d) => d.kind === 'cuatreros')
+      case 'servicios':
+        return this.rng.chance(0.45)
+      case 'obras':
+        return this.structures.length === 0 || this.rng.chance(0.5)
+    }
+  }
+
+  rollCandidates(): void {
+    const pool = HIRING_PROFILES.filter((p) => this.profileAvailable(p))
+    const picked: WorkerCandidate[] = []
+    while (picked.length < CANDIDATE_COUNT && pool.length) {
+      const profile = pool.splice(this.rng.int(0, pool.length - 1), 1)[0]
+      picked.push({
+        key: profile.key,
+        name: profile.name,
+        role: profile.role,
+        qualification: profile.qualification,
+        skill: profile.baseSkill,
+        morale: profile.baseMorale,
+        salary: profile.baseSalary,
+        hireCost: workerHireCost(profile.baseSkill, profile.baseMorale, profile.baseSalary, profile.qualification),
+        color: profile.color,
+        note: profile.note,
+      })
+    }
+    this.candidates = picked
+  }
+
+  hireWorker(candidateKey: string): boolean {
+    const candidate = this.candidates.find((c) => c.key === candidateKey)
+    if (!candidate) return false
+    if (this.workers.length >= MAX_WORKERS) {
+      this.toast(`La finca ya tiene ${MAX_WORKERS} trabajadores`, 'warn')
+      return false
+    }
+    if (!this.finance.canAfford(candidate.hireCost)) {
+      this.toast('Caja insuficiente para contratar', 'bad')
+      return false
+    }
+    this.finance.spend(candidate.hireCost, `Contratación: ${candidate.name}`, this.day, this.dayTime)
+    const p = this.map.nearestWalkable(24 + this.workers.length % 4, 21, false)
+    const worker: Worker = {
+      id: this.nextId++,
+      name: candidate.name,
+      role: candidate.role,
+      x: p.x + 0.5,
+      y: p.y + 0.5,
+      px: p.x + 0.5,
+      py: p.y + 0.5,
+      path: [],
+      pathI: 0,
+      speed: 2.15 + this.rng.range(0, 0.3),
+      skill: candidate.skill,
+      morale: candidate.morale,
+      salary: candidate.salary,
+      color: candidate.color,
+      taskId: null,
+      state: 'idle',
+      note: candidate.note,
+      qualification: candidate.qualification,
+      learning: null,
+      toolId: null,
+      gearToolId: null,
+      heatStress: 0,
+      rainFatigue: 0,
+    }
+    this.workers.push(worker)
+    this.candidates = this.candidates.filter((c) => c.key !== candidateKey)
+    this.stats.hires++
+    this.stats.staffingCost += candidate.hireCost
+    const info = QUALIFICATION_INFO[candidate.qualification]
+    this.addLog('good', `Contratado ${candidate.name} como ${info.label} por ${formatMoney(candidate.hireCost)}; nómina ${formatMoney(candidate.salary)}.`)
+    this.toast(`${candidate.name} se incorporó`, 'good')
+    this.recordDecision(
+      `Contratar a ${candidate.name}`,
+      `${info.label} · habilidad ${(candidate.skill * 100).toFixed(0)}% · moral ${candidate.morale.toFixed(0)}.`,
+      -candidate.hireCost,
+      1,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  /** Da de baja a un contrato temporal para no seguir pagando su nómina. */
+  dismissWorker(workerId: number): boolean {
+    if (this.workers.length <= 1) {
+      this.toast('La finca necesita al menos un trabajador', 'warn')
+      return false
+    }
+    const worker = this.workers.find((w) => w.id === workerId)
+    if (!worker) return false
+    if (worker.taskId !== null) this.cancelTask(worker.taskId)
+    for (const tool of this.tools) {
+      if (tool.workerId === worker.id) tool.workerId = null
+    }
+    worker.toolId = null
+    worker.gearToolId = null
+    this.workers = this.workers.filter((w) => w.id !== worker.id)
+    this.changeMorale(-2)
+    this.addLog('warn', `${worker.name} salió de la nómina: se ahorra ${formatMoney(worker.salary)} por ciclo, pero baja 2 de moral.`)
+    this.toast(`${worker.name} dado de baja`, 'warn')
+    this.recordDecision(
+      `Dar de baja a ${worker.name}`,
+      `Contrato cerrado: ahorro futuro de ${formatMoney(worker.salary)} por nómina y −2 de moral. No entra caja ahora.`,
+      0,
+      -2,
+      0,
+      'warn',
+    )
+    return true
+  }
+
+  trainWorker(workerId: number, specialty: Specialty): boolean {
+    const worker = this.workers.find((w) => w.id === workerId)
+    if (!worker || worker.qualification !== 'peon') {
+      this.toast('Solo un peón puede especializarse aquí', 'warn')
+      return false
+    }
+    const info = QUALIFICATION_INFO[specialty]
+    if (!info.trainable) {
+      this.toast('Esa especialidad se contrata, no se aprende en la finca', 'warn')
+      return false
+    }
+    if (worker.learning || this.workers.some((w) => w.learning)) {
+      this.toast('Ya hay un peón estudiando; espera a que termine', 'warn')
+      return false
+    }
+    if (this.day - this.lastTrainingDay < TRAINING_COOLDOWN_DAYS) {
+      this.toast('La escuela rural está ocupada unos días más', 'warn')
+      return false
+    }
+    const cost = trainingCost(specialty)
+    if (!this.finance.canAfford(cost)) {
+      this.toast('Caja insuficiente para la capacitación', 'bad')
+      return false
+    }
+    this.finance.spend(cost, `Capacitación: ${info.label}`, this.day, this.dayTime)
+    if (worker.taskId !== null) this.cancelTask(worker.taskId)
+    worker.learning = { specialty, endsDay: this.day + trainingDays(specialty), cost }
+    worker.state = 'aprendiendo'
+    worker.taskId = null
+    worker.morale = clamp(worker.morale + 2, 0, 100)
+    this.lastTrainingDay = this.day
+    this.stats.trainings++
+    this.stats.staffingCost += cost
+    this.addLog('warn', `${worker.name} estudia ${info.label} hasta el día ${worker.learning.endsDay}; no hace otras tareas mientras aprende.`)
+    this.toast(`${worker.name} comenzó a estudiar`, 'warn')
+    this.recordDecision(
+      `Enviar a ${worker.name} a estudiar`,
+      `${info.label} · ${trainingDays(specialty)} días sin trabajar · +${(TRAINING_SKILL_GAIN * 100).toFixed(0)}% habilidad y +${(TRAINING_SALARY_INCREASE * 100).toFixed(0)}% salario al terminar.`,
+      -cost,
+      2,
+      1,
+      'warn',
+    )
+    return true
+  }
+
+  private updateTraining(): void {
+    for (const worker of this.workers) {
+      if (!worker.learning || worker.learning.endsDay > this.day) continue
+      const specialty = worker.learning.specialty
+      const info = QUALIFICATION_INFO[specialty]
+      worker.qualification = specialty
+      worker.role = info.label
+      worker.skill = clamp(worker.skill + TRAINING_SKILL_GAIN, 0, 1)
+      worker.salary = Math.round(worker.salary * (1 + TRAINING_SALARY_INCREASE))
+      worker.learning = null
+      worker.state = 'idle'
+      this.addLog('good', `${worker.name} terminó su capacitación: ahora es ${info.label}.`)
+      this.toast(`${worker.name} ya es ${info.label}`, 'good')
+      this.recordDecision(
+        `${worker.name} se graduó`,
+        `Nueva cualificación ${info.label}; habilidad ${(worker.skill * 100).toFixed(0)}% y salario ${formatMoney(worker.salary)}.`,
+        -Math.round(worker.salary * TRAINING_SALARY_INCREASE),
+        3,
+        0,
+        'good',
+      )
+    }
+  }
+
+  private updateMissions(): void {
+    for (const mission of this.missions) {
+      if (mission.status !== 'activa') continue
+      const current = this.stats[mission.metric] ?? 0
+      mission.progress = clamp(current - mission.startValue, 0, mission.target)
+      if (mission.progress >= mission.target) this.resolveMission(mission)
+    }
+  }
+
+  private resolveMission(mission: Mission): void {
+    if (mission.status !== 'activa') return
+    mission.status = 'cumplida'
+    this.finance.income(mission.reward, `Misión cumplida: ${mission.title}`, this.day, this.dayTime)
+    this.stats.missionsDone++
+    this.stats.missionReward += mission.reward
+    this.changeMorale(mission.moraleReward)
+    this.addLog('good', `Misión cumplida: ${mission.title}. Ingreso ${formatMoney(mission.reward)}.`)
+    this.toast(`✔ ${mission.title} (+${formatMoney(mission.reward)})`, 'good')
+    this.recordDecision(
+      `Misión cumplida: ${mission.title}`,
+      `${mission.detail} Recompensa ${formatMoney(mission.reward)} y ${mission.moraleReward} de moral.`,
+      mission.reward,
+      mission.moraleReward,
+      0,
+      'good',
+    )
+  }
+
+  private resolveExpiredMissions(): void {
+    for (const mission of this.missions) {
+      if (mission.status !== 'activa' || this.day <= mission.deadlineDay) continue
+      mission.status = 'fallida'
+      this.finance.spend(mission.penalty, `Misión fallida: ${mission.title}`, this.day, this.dayTime)
+      this.stats.missionsFailed++
+      this.stats.missionPenalty += mission.penalty
+      this.changeMorale(-mission.moralePenalty)
+      this.addLog('bad', `Misión fallida: ${mission.title}. Penalidad ${formatMoney(mission.penalty)}.`)
+      this.toast(`✖ ${mission.title} (−${formatMoney(mission.penalty)})`, 'bad')
+      this.recordDecision(
+        `Misión fallida: ${mission.title}`,
+        `Venció el D${mission.deadlineDay}. Costo ${formatMoney(mission.penalty)} y ${mission.moralePenalty} de moral.`,
+        -mission.penalty,
+        -mission.moralePenalty,
+        1,
+        'bad',
+      )
+    }
+    this.missions = this.missions.filter((m) => this.day - m.deadlineDay <= 6)
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Amenazas con plazo                                                  */
+  /* ------------------------------------------------------------------ */
+
+  spawnDanger(kind: Danger['kind'], x?: number, y?: number): Danger | null {
+    if (this.activeDangers().some((d) => d.kind === kind)) return null
+    const cfg =
+      kind === 'tigre'
+        ? { title: 'Tigre cerca del rebaño', detail: 'Un felino ronda los potreros. Contrata un cazador antes del plazo.', days: TIGER_DAYS, reward: TIGER_REWARD, penalty: TIGER_PENALTY, task: 'cazar_tigre' as const, mission: 'Tigre antes del anochecer' }
+        : kind === 'cuatreros'
+          ? { title: 'Cuatreros en el perímetro', detail: 'Se vieron extraños junto a las cercas. Un vigilante debe patrullar.', days: RUSTLER_DAYS, reward: RUSTLER_REWARD, penalty: RUSTLER_PENALTY, task: 'patrullar' as const, mission: 'Patrulla urgente' }
+          : { title: 'Serpiente en la maleza', detail: 'La maleza densa atrae una serpiente venenosa. Retírala pronto.', days: SNAKE_DAYS, reward: SNAKE_REWARD, penalty: SNAKE_PENALTY, task: 'cazar_serpiente' as const, mission: 'Serpiente en el potrero' }
+
+    const zone = this.map.zones.find((z) => z.kind === 'pasture') ?? this.map.zones[ZONE_PATIO]
+    const center = this.map.zoneCenter(zone.id)
+    const px = x ?? center.x
+    const py = y ?? center.y
+    const danger: Danger = {
+      id: this.nextId++,
+      kind,
+      title: cfg.title,
+      detail: cfg.detail,
+      required: kind === 'cuatreros' ? 'vigilante' : 'cazador',
+      x: px,
+      y: py,
+      startDay: this.day,
+      deadlineDay: this.day + cfg.days,
+      reward: cfg.reward,
+      penalty: cfg.penalty,
+      status: 'activo',
+    }
+    this.dangers.push(danger)
+    this.createTask(cfg.task, px, py, {
+      priority: 0,
+      data: { dangerId: danger.id },
+      dueDay: danger.deadlineDay,
+    })
+    spawnEventMission(this, cfg.mission)
+    this.rollCandidates()
+    this.addLog('bad', `${cfg.title} Plazo: ${cfg.days} día(s).`)
+    this.toast(`⚠ ${cfg.title}`, 'bad')
+    return danger
+  }
+
+  private resolveDanger(dangerId: number): void {
+    const danger = this.dangers.find((d) => d.id === dangerId)
+    if (!danger || danger.status !== 'activo') return
+    danger.status = 'resuelto'
+    this.finance.income(danger.reward, `Amenaza resuelta: ${danger.title}`, this.day, this.dayTime)
+    this.stats.dangersResolved++
+    this.changeMorale(3)
+    this.addLog('good', `${danger.title} resuelta. Recompensa ${formatMoney(danger.reward)}.`)
+    this.toast(`✔ ${danger.title} (+${formatMoney(danger.reward)})`, 'good')
+    this.recordDecision(
+      `Resolver: ${danger.title}`,
+      `Se contrató al especialista requerido y se actuó dentro del plazo. Ingreso ${formatMoney(danger.reward)}.`,
+      danger.reward,
+      3,
+      0,
+      'good',
+    )
+  }
+
+  private resolveExpiredDangers(): void {
+    for (const danger of this.dangers) {
+      if (danger.status !== 'activo' || this.day <= danger.deadlineDay) continue
+      danger.status = 'fallido'
+      this.finance.spend(danger.penalty, `Amenaza no contenida: ${danger.title}`, this.day, this.dayTime)
+      this.stats.dangersFailed++
+      this.stats.incidents++
+      this.changeMorale(-5)
+      for (const task of [...this.tasks]) {
+        if (task.data.dangerId === danger.id) this.cancelTask(task.id)
+      }
+      this.addLog('bad', `${danger.title} no se contuvo a tiempo. Pérdida ${formatMoney(danger.penalty)}.`)
+      this.toast(`✖ ${danger.title} (−${formatMoney(danger.penalty)})`, 'bad')
+      this.recordDecision(
+        `No contener: ${danger.title}`,
+        `Venció el D${danger.deadlineDay}. Costo ${formatMoney(danger.penalty)}, −5 moral y +1 incidente.`,
+        -danger.penalty,
+        -5,
+        1,
+        'bad',
+      )
+    }
+    this.dangers = this.dangers.filter((d) => this.day - d.deadlineDay <= 5)
+  }
+
+  private updateStaffingAlerts(): void {
+    const needed = new Set<Qualification>()
+    for (const task of this.tasks) {
+      const req = this.taskRequirement(task)
+      if (req && !this.hasQualification(req)) needed.add(req)
+    }
+    for (const danger of this.activeDangers()) {
+      if (!this.hasQualification(danger.required)) needed.add(danger.required)
+    }
+    const messages: string[] = []
+    if (needed.size && this.day - this.lastStaffWarningDay >= 3) {
+      const labels = [...needed].map((q) => QUALIFICATION_INFO[q].label).join(', ')
+      messages.push(`Falta personal cualificado (${labels}). Revisa contratación o capacitación.`)
+    }
+    const severe = this.weather.temp >= PPE_SOMBRERO_TEMP + 2 || this.weather.rain >= PPE_BOTAS_RAIN + 0.2
+    if (
+      severe &&
+      this.tasks.length &&
+      this.workers.some((w) => w.taskId !== null && this.weatherGearMissing(w) !== null)
+    ) {
+      messages.push('Clima extremo: revisa sombreros, botas y capas antes de asignar tareas.')
+    }
+    if (messages.length) {
+      this.lastStaffWarningDay = this.day
+      this.addLog('warn', messages.join(' '))
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Crédito, trueque y relaciones                                       */
+  /* ------------------------------------------------------------------ */
+
+  private lenderLimit(lender: LenderId): number {
+    const base = LENDER_INFO[lender].limit
+    return lender === 'vecinos' ? Math.round(base + this.neighborRelation * 2) : base
+  }
+
+  borrow(lender: LenderId, amount: number): boolean {
+    const info = LENDER_INFO[lender]
+    const outstanding = this.loans
+      .filter((l) => l.lender === lender && (l.status === 'activo' || l.status === 'vencido'))
+      .reduce((sum, l) => sum + l.balance, 0)
+    const available = this.lenderLimit(lender) - outstanding
+    if (!Number.isFinite(amount) || amount < 50 || amount > available) {
+      this.toast(`Préstamo entre $50 y ${formatMoney(Math.max(0, available))}`, 'warn')
+      return false
+    }
+    const rate = info.rate * (lender === 'vecinos' ? 1 - this.relationBonus * 0.35 : 1)
+    const days = info.days + (lender === 'vecinos' && this.neighborRelation >= 70 ? 1 : 0)
+    const loan: Loan = {
+      id: this.nextId++,
+      lender,
+      principal: amount,
+      balance: Math.round(amount * (1 + rate)),
+      rate,
+      takenDay: this.day,
+      dueDay: this.day + days,
+      status: 'activo',
+    }
+    this.loans.push(loan)
+    this.finance.income(amount, `Préstamo ${info.label}`, this.day, this.dayTime)
+    this.stats.loansTaken++
+    if (lender === 'vecinos') this.neighborRelation = clamp(this.neighborRelation + 1, 0, 100)
+    this.addLog('warn', `Préstamo de ${info.label}: ${formatMoney(amount)} a ${(rate * 100).toFixed(1)}%, vence D${loan.dueDay}.`)
+    this.toast(`Préstamo recibido: ${formatMoney(amount)}`, 'warn')
+    this.recordDecision(
+      `Pedir préstamo al ${info.label.toLowerCase()}`,
+      `Recibes ${formatMoney(amount)}; devuelves ${formatMoney(loan.balance)} el D${loan.dueDay}.`,
+      amount,
+      lender === 'vecinos' ? 1 : 0,
+      1,
+      'warn',
+    )
+    return true
+  }
+
+  payLoan(loanId: number): boolean {
+    const loan = this.loans.find((l) => l.id === loanId && (l.status === 'activo' || l.status === 'vencido'))
+    if (!loan) return false
+    if (!this.finance.canAfford(loan.balance)) {
+      this.toast('Caja insuficiente para saldar la deuda', 'bad')
+      return false
+    }
+    this.finance.spend(loan.balance, `Pago de deuda ${LENDER_INFO[loan.lender].label}`, this.day, this.dayTime)
+    loan.status = 'pagado'
+    this.stats.loansPaid++
+    this.stats.loanInterest += loan.balance - loan.principal
+    if (loan.lender === 'vecinos') this.neighborRelation = clamp(this.neighborRelation + 3, 0, 100)
+    this.addLog('good', `Deuda con ${LENDER_INFO[loan.lender].label} saldada por ${formatMoney(loan.balance)}.`)
+    this.toast('Deuda saldada', 'good')
+    this.recordDecision(
+      `Pagar deuda con ${LENDER_INFO[loan.lender].label.toLowerCase()}`,
+      `Se pagaron ${formatMoney(loan.balance)} antes de seguir generando intereses o recargos.`,
+      -loan.balance,
+      loan.lender === 'vecinos' ? 3 : 0,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  private handleLoans(): void {
+    for (const loan of this.loans) {
+      if (loan.status !== 'activo' || this.day < loan.dueDay) continue
+      loan.status = 'vencido'
+      const fee = Math.round(loan.balance * 0.1)
+      loan.balance += fee
+      this.finance.spend(fee, `Recargo por deuda vencida ${LENDER_INFO[loan.lender].label}`, this.day, this.dayTime)
+      this.stats.loanInterest += fee
+      this.stats.debtsLate++
+      this.changeMorale(-3)
+      if (loan.lender === 'vecinos') this.neighborRelation = clamp(this.neighborRelation - 8, 0, 100)
+      this.addLog('bad', `Deuda vencida con ${LENDER_INFO[loan.lender].label}: recargo ${formatMoney(fee)}.`)
+      this.recordDecision(
+        `Deuda vencida con ${LENDER_INFO[loan.lender].label.toLowerCase()}`,
+        `Recargo ${formatMoney(fee)}, −3 moral y relación vecinal ${loan.lender === 'vecinos' ? '−8' : 'sin cambio'}.`,
+        -fee,
+        -3,
+        1,
+        'bad',
+      )
+    }
+  }
+
+  rollTradeOffers(): void {
+    this.tradeOffers = this.tradeOffers.filter((o) => o.expiresDay >= this.day)
+    while (this.tradeOffers.length < TRADE_OFFER_COUNT) {
+      const source = this.rng.pick(['vecino', 'lechero', 'ganadero', 'feriante'] as const)
+      const offer = this.makeTradeOffer(source)
+      if (offer) this.tradeOffers.push(offer)
+      if (this.tradeOffers.length > 30) break
+    }
+  }
+
+  private makeTradeOffer(source: TradeOffer['source']): TradeOffer | null {
+    const roll = this.rng.next()
+    const base = {
+      id: this.nextId++,
+      source,
+      expiresDay: this.day + this.rng.int(3, 5),
+    }
+    const discount = 1 - this.relationBonus
+    if (roll < 0.45) {
+      const item = this.rng.pick(['concentrado', 'heno', 'medicamento', 'vacuna', 'combustible', 'cuerda', 'condimento', 'verdura', 'madera', 'hierro', 'acero'] as ItemId[])
+      const def = ITEMS[item]
+      const qty = def.pack
+      const townPrice = def.price * qty
+      const price = Math.round(townPrice * this.rng.range(0.72, 0.98) * discount)
+      return {
+        ...base,
+        title: `${TRADE_SOURCE_INFO[source].label} trae ${def.name}`,
+        detail: `${qty} ${def.unit} a precio local. Evitas el viaje al pueblo y la relación mejora el trato.`,
+        effect: { kind: 'item', item, qty },
+        price,
+        townPrice: Math.round(townPrice),
+        qty,
+      }
+    }
+    if (roll < 0.7) {
+      const def = this.rng.pick(TOOL_DEFS)
+      const material = this.rng.pick(['madera', 'hierro', 'acero'] as ToolMaterial[])
+      const bonus = material === 'acero' ? 1.8 : material === 'hierro' ? 1.2 : 0.8
+      const townPrice = Math.round(def.cashCost * bonus)
+      return {
+        ...base,
+        title: `${TRADE_SOURCE_INFO[source].label} ofrece ${def.label}`,
+        detail: `Herramienta de ${material} con durabilidad ${MATERIAL_DURABILITY[material]} usos.`,
+        effect: { kind: 'tool', toolKind: def.kind, material },
+        price: Math.round(townPrice * this.rng.range(0.75, 0.98) * discount),
+        townPrice,
+        qty: 1,
+      }
+    }
+    if (roll < 0.86) {
+      const days = this.rng.int(2, 4)
+      const price = this.rng.int(90, 170)
+      return {
+        ...base,
+        title: 'Lechero ofrece contrato',
+        detail: `Paga ${formatMoney(price)} ahora por ${days} días de precio mejorado en la leche.`,
+        effect: { kind: 'milkBonus', multiplier: 1.2, days },
+        price,
+        townPrice: 0,
+        qty: days,
+      }
+    }
+    if (this.cows().length <= 6) return null
+    const price = this.rng.int(380, 560)
+    return {
+      ...base,
+      title: 'Comprador de ganado ofrece una res',
+      detail: `Paga ${formatMoney(price)} por una vaca; conviene si el rebaño sobra o hay caja apretada.`,
+      effect: { kind: 'sellCow', price },
+      price,
+      townPrice: 0,
+      qty: 1,
+    }
+  }
+
+  acceptTrade(offerId: number): boolean {
+    const offer = this.tradeOffers.find((o) => o.id === offerId)
+    if (!offer) return false
+    if (offer.expiresDay < this.day) {
+      this.tradeOffers = this.tradeOffers.filter((o) => o.id !== offerId)
+      return false
+    }
+    if (offer.effect.kind !== 'milkBonus' && offer.effect.kind !== 'sellCow' && !this.finance.canAfford(offer.price)) {
+      this.toast('Caja insuficiente para aceptar eltrueque', 'bad')
+      return false
+    }
+    let detail = offer.detail
+    if (offer.effect.kind === 'item') {
+      this.finance.spend(offer.price, `Comercio local: ${offer.title}`, this.day, this.dayTime)
+      this.inventory.add(offer.effect.item, offer.qty, offer.price / Math.max(1, offer.qty), this.day, this.day + ITEMS[offer.effect.item].expiryDays)
+      const savings = Math.max(0, offer.townPrice - offer.price)
+      this.stats.tradeSavings += savings
+      detail += ` Ahorro frente al pueblo: ${formatMoney(savings)}.`
+    } else if (offer.effect.kind === 'tool') {
+      this.finance.spend(offer.price, `Herramienta local: ${offer.title}`, this.day, this.dayTime)
+      this.addTool(offer.effect.toolKind, offer.effect.material)
+      const savings = Math.max(0, offer.townPrice - offer.price)
+      this.stats.tradeSavings += savings
+      detail += ` Ahorro frente al pueblo: ${formatMoney(savings)}.`
+    } else if (offer.effect.kind === 'milkBonus') {
+      this.finance.income(offer.price, `Contrato lechero: ${offer.title}`, this.day, this.dayTime)
+      this.milkBonusDays = Math.max(this.milkBonusDays, offer.effect.days)
+      this.milkBonusMultiplier = offer.effect.multiplier
+      detail += ` Precio de la leche ×${offer.effect.multiplier} por ${offer.effect.days} día(s).`
+    } else {
+      const cow = this.cows().find((a) => !a.sick)
+      if (!cow) {
+        this.toast('No hay una vaca sana para vender', 'warn')
+        return false
+      }
+      this.animals = this.animals.filter((a) => a.id !== cow.id)
+      this.tasks = this.tasks.filter((t) => t.data.animalId !== cow.id)
+      this.finance.income(offer.price, `Venta de ${cow.name}`, this.day, this.dayTime)
+      detail += ` Se vendió ${cow.name}.`
+    }
+    this.tradeOffers = this.tradeOffers.filter((o) => o.id !== offerId)
+    this.stats.tradesDone++
+    this.neighborRelation = clamp(this.neighborRelation + 2, 0, 100)
+    this.addLog('good', `Trueque aceptado: ${offer.title}.`)
+    this.toast(`Trueque: ${offer.title}`, 'good')
+    this.recordDecision(
+      `Aceptar trueque: ${offer.title}`,
+      detail,
+      offer.effect.kind === 'item' || offer.effect.kind === 'tool' ? -offer.price : offer.price,
+      1,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  supportNeighbors(): boolean {
+    if (!this.finance.canAfford(80)) {
+      this.toast('Caja insuficiente para apoyar al vecindario', 'bad')
+      return false
+    }
+    this.finance.spend(80, 'Apoyo a vecinos', this.day, this.dayTime)
+    this.neighborRelation = clamp(this.neighborRelation + 8, 0, 100)
+    this.changeMorale(2)
+    this.stats.relationDonations++
+    this.addLog('good', 'Apoyaste a los vecinos: mejora la relación y el comercio local.')
+    this.toast('Relación vecinal mejorada', 'good')
+    this.recordDecision('Apoyar a los vecinos', 'Donación de $80: +8 relación, mejores precios y más confianza.', -80, 2, 0, 'good')
+    return true
+  }
+
+  private maybeGift(): void {
+    if (this.day - this.lastGiftDay < RELATION_GIFT_INTERVAL || this.neighborRelation < 50) return
+    if (!this.rng.chance(clamp((this.neighborRelation - 45) / 110, 0, 0.5))) return
+    this.lastGiftDay = this.day
+    this.stats.relationGifts++
+    const cash = this.rng.int(60, 140)
+    const item = this.rng.pick(['concentrado', 'heno', 'medicamento', 'verdura', 'cuerda'] as ItemId[])
+    if (this.rng.chance(0.45)) {
+      this.finance.income(cash, 'Regalo de vecinos', this.day, this.dayTime)
+      this.addLog('good', `Los vecinos te regalaron ${formatMoney(cash)} en efectivo.`)
+      this.recordDecision('Regalo de los vecinos', 'La buena relación se convierte en dinero en caja.', cash, 1, 0, 'good')
+    } else {
+      const def = ITEMS[item]
+      this.inventory.add(item, def.pack, 0, this.day, this.day + def.expiryDays)
+      this.addLog('good', `Los vecinos regalaron ${def.pack} ${def.unit} de ${def.name}.`)
+      this.recordDecision('Regalo de los vecinos', `${def.pack} ${def.unit} de ${def.name} recibidos sin costo.`, def.pack * def.price, 1, 0, 'good')
+    }
+    this.toast('🎁 Regalo de los vecinos', 'good')
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Obras, herramientas y conuco                                        */
+  /* ------------------------------------------------------------------ */
+
+  private addTool(kind: ToolKind, material: ToolMaterial): Tool {
+    const max = MATERIAL_DURABILITY[material]
+    const tool: Tool = {
+      id: this.nextId++,
+      kind,
+      material,
+      durability: max,
+      maxDurability: max,
+      workerId: null,
+      slot: PROTECTIVE_TOOLS.includes(kind) ? 'proteccion' : 'trabajo',
+    }
+    this.tools.push(tool)
+    return tool
+  }
+
+  buildStructure(kind: StructureKind): boolean {
+    const def = STRUCTURE_DEFS.find((s) => s.kind === kind)
+    if (!def) return false
+    if (!this.hasQualification(def.builder)) {
+      this.toast(`Necesitas un ${QUALIFICATION_INFO[def.builder].label} para esta obra`, 'warn')
+      return false
+    }
+    if (kind !== 'jaula' && this.structures.some((s) => s.kind === kind)) {
+      this.toast('Esa obra ya existe en la finca', 'info')
+      return false
+    }
+    if (this.projects.some((p) => p.kind === kind)) {
+      this.toast('Ya hay una obra de este tipo en ejecución', 'info')
+      return false
+    }
+    if (!this.finance.canAfford(def.cost)) {
+      this.toast('Caja insuficiente para la obra', 'bad')
+      return false
+    }
+    for (const [item, qty] of Object.entries(def.materials)) {
+      if (this.inventory.total(item as ItemId) < qty) {
+        this.toast(`Faltan ${ITEMS[item as ItemId].name} para la obra`, 'bad')
+        return false
+      }
+    }
+    this.finance.spend(def.cost, `Obra: ${def.label}`, this.day, this.dayTime)
+    for (const [item, qty] of Object.entries(def.materials)) {
+      this.inventory.consume(item as ItemId, qty)
+    }
+    this.projects.push({
+      id: this.nextId++,
+      kind,
+      startDay: this.day,
+      readyDay: this.day + def.days,
+      cost: def.cost,
+      builder: def.builder,
+    })
+    this.addLog('warn', `Obra iniciada: ${def.label}. Lista el D${this.day + def.days}.`)
+    this.toast(`Obra iniciada: ${def.label}`, 'warn')
+    this.recordDecision(
+      `Construir ${def.label}`,
+      `${def.days} día(s), ${QUALIFICATION_INFO[def.builder].label} y ${formatMoney(def.cost)}. Efecto: ${def.effect}`,
+      -def.cost,
+      1,
+      0,
+      'warn',
+    )
+    return true
+  }
+
+  private completeProjects(): void {
+    for (const project of [...this.projects]) {
+      if (project.readyDay > this.day) continue
+      const def = STRUCTURE_DEFS.find((s) => s.kind === project.kind)
+      if (!def) continue
+      this.structures.push({ id: this.nextId++, kind: project.kind, builtDay: this.day })
+      this.projects = this.projects.filter((p) => p.id !== project.id)
+      this.stats.structuresBuilt++
+      this.addLog('good', `Obra terminada: ${def.label}. ${def.effect}`)
+      this.toast(`Obra terminada: ${def.label}`, 'good')
+    }
+  }
+
+  craftTool(kind: ToolKind, material: ToolMaterial): boolean {
+    if (!this.hasQualification('herrero')) {
+      this.toast('Necesitas un herrero para forjar herramientas', 'warn')
+      return false
+    }
+    const def = TOOL_DEFS.find((t) => t.kind === kind)
+    if (!def) return false
+    const materialBonus = material === 'acero' ? 60 : material === 'hierro' ? 20 : 0
+    let cost = def.cashCost + materialBonus
+    const useRope = this.inventory.total('cuerda') > 0 && !PROTECTIVE_TOOLS.includes(kind)
+    if (useRope) {
+      this.inventory.consume('cuerda', 1)
+      cost = Math.max(1, cost - 15)
+    }
+    const needs: Partial<Record<ItemId, number>> = { ...def.materials }
+    needs[material] = (needs[material] ?? 0) + (material === 'madera' ? 2 : 1)
+    for (const [item, qty] of Object.entries(needs)) {
+      if (this.inventory.total(item as ItemId) < qty) {
+        this.toast(`Falta ${ITEMS[item as ItemId].name} para forjar`, 'bad')
+        return false
+      }
+    }
+    if (!this.finance.canAfford(cost)) {
+      this.toast('Caja insuficiente para forjar la herramienta', 'bad')
+      return false
+    }
+    this.finance.spend(cost, `Forja: ${def.label}`, this.day, this.dayTime)
+    for (const [item, qty] of Object.entries(needs)) this.inventory.consume(item as ItemId, qty)
+    const tool = this.addTool(kind, material)
+    this.stats.toolsCrafted++
+    const ropeNote = useRope ? ' Se usó cuerda de fibra y abarató la forja.' : ''
+    this.addLog('good', `Herrero forjó ${def.label} de ${material} (${tool.maxDurability} usos).${ropeNote}`)
+    this.toast(`${def.label} forjada`, 'good')
+    this.recordDecision(
+      `Forjar ${def.label} de ${material}`,
+      `${tool.maxDurability} usos · ${formatMoney(cost)}.${ropeNote}`,
+      -cost,
+      0,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  equipTool(toolId: number, workerId: number): boolean {
+    const tool = this.tools.find((t) => t.id === toolId)
+    const worker = this.workers.find((w) => w.id === workerId)
+    if (!tool || !worker) return false
+    const slot = tool.slot
+    if (slot === 'proteccion') {
+      for (const w of this.workers) if (w.gearToolId === tool.id) w.gearToolId = null
+      if (worker.gearToolId !== null) {
+        const old = this.tools.find((t) => t.id === worker.gearToolId)
+        if (old) old.workerId = null
+      }
+      worker.gearToolId = tool.id
+    } else {
+      for (const w of this.workers) if (w.toolId === tool.id) w.toolId = null
+      if (worker.toolId !== null) {
+        const old = this.tools.find((t) => t.id === worker.toolId)
+        if (old) old.workerId = null
+      }
+      worker.toolId = tool.id
+    }
+    tool.workerId = worker.id
+    this.addLog('info', `${worker.name} ahora usa ${tool.kind} de ${tool.material} (${tool.durability}/${tool.maxDurability}).`)
+    this.recordDecision(
+      `Equipar ${tool.kind} a ${worker.name}`,
+      `${slot === 'proteccion' ? 'Protección ambiental' : 'Herramienta de trabajo'} de ${tool.material}; durabilidad ${tool.durability}/${tool.maxDurability}.`,
+      0,
+      0,
+      0,
+    )
+    return true
+  }
+
+  private wearTool(worker: Worker, task: Task): void {
+    const tool = this.toolForWorker(worker)
+    if (!tool || this.taskTool(task) !== tool.kind) return
+    tool.durability -= task.type === 'incendio' ? 2 : 1
+    if (tool.durability > 0) return
+    tool.durability = 0
+    tool.workerId = null
+    worker.toolId = null
+    this.stats.toolsBroken++
+    this.addLog('bad', `Se rompió un ${tool.kind} de ${tool.material} usado por ${worker.name}.`)
+    this.toast(`Se rompió un ${tool.kind}`, 'bad')
+    this.recordDecision(
+      `Rotura de ${tool.kind}`,
+      `El desgaste llegó al límite tras completar "${task.title}". Hay que forjar o comprar otra.`,
+      0,
+      -1,
+      1,
+      'bad',
+    )
+  }
+
+  plantCrop(crop: CropKind): boolean {
+    if (!this.hasQualification('conuquero')) {
+      this.toast('Necesitas un conuquero para sembrar', 'warn')
+      return false
+    }
+    const plot = this.conuco.find((p) => p.crop === null)
+    const def = CROP_INFO[crop]
+    if (!plot) {
+      this.toast('No hay parcelas libres en el conuco', 'warn')
+      return false
+    }
+    if (!this.finance.canAfford(def.seedCost)) {
+      this.toast('Caja insuficiente para la semilla', 'bad')
+      return false
+    }
+    this.finance.spend(def.seedCost, `Siembra: ${def.label}`, this.day, this.dayTime)
+    plot.crop = crop
+    plot.plantedDay = this.day
+    plot.readyDay = this.day + CONUCO_GROWTH_DAYS
+    plot.seedCost = def.seedCost
+    this.addLog('info', `Sembrado ${def.label} en el conuco; cosecha el D${plot.readyDay}.`)
+    this.toast(`Siembra: ${def.label}`, 'good')
+    this.recordDecision(
+      `Sembrar ${def.label}`,
+      `Semilla ${formatMoney(def.seedCost)} · cosecha estimada el D${plot.readyDay}.`,
+      -def.seedCost,
+      0,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  private harvestConuco(): void {
+    for (const plot of this.conuco) {
+      if (!plot.crop || plot.readyDay > this.day) continue
+      const def = CROP_INFO[plot.crop]
+      this.inventory.add(def.yieldItem, def.yieldQty, plot.seedCost / def.yieldQty, this.day, this.day + 30)
+      this.stats.conucoHarvests++
+      this.addLog('good', `Cosecha del conuco: ${def.yieldQty} ${ITEMS[def.yieldItem].unit} de ${ITEMS[def.yieldItem].name}.`)
+      plot.crop = null
+      plot.plantedDay = 0
+      plot.readyDay = 0
+      plot.seedCost = 0
+    }
+  }
+
+  private applyFishAndGarden(): void {
+    if (this.hasQualification('pescador')) {
+      const qty = Math.round(5 + this.milkers.length + this.rng.range(0, 3))
+      this.inventory.add('pescado', qty, 0, this.day, this.day + ITEMS.pescado.expiryDays)
+      this.stats.fishCaught += qty
+    }
+    if (this.hasQualification('jardinero') && this.day - this.lastGardenDay >= 2) {
+      this.lastGardenDay = this.day
+      this.changeMorale(1.5)
+      this.addLog('good', 'El jardín ornamental y medicinal mejora el ánimo del equipo.')
+    }
+  }
+
+  private applyDiet(): void {
+    const def = DIET_INFO[this.diet]
+    if (this.diet === 'basica') return
+    if ((def.needsCook && !this.hasQualification('cocinero')) || (this.diet === 'medicinal' && !this.hasQualification('jardinero'))) {
+      return
+    }
+    for (const need of def.needs) {
+      if (this.inventory.total(need.item) < need.qty) return
+    }
+    for (const need of def.needs) this.inventory.consume(need.item, need.qty)
+    let bonus = def.morale
+    if (this.inventory.total('condimento') > 0 && this.hasQualification('cocinero')) {
+      this.inventory.consume('condimento', 1)
+      bonus += 2
+    }
+    this.changeMorale(bonus)
+    this.addLog('good', `Dieta ${def.label.toLowerCase()}: +${bonus} moral en el equipo.`)
+  }
+
+  setDiet(diet: DietKey): boolean {
+    if (diet === this.diet) return false
+    const def = DIET_INFO[diet]
+    if (def.needsCook && !this.hasQualification('cocinero')) {
+      this.toast('Necesitas un cocinero para preparar esa dieta', 'warn')
+      return false
+    }
+    if (diet === 'medicinal' && !this.hasQualification('jardinero')) {
+      this.toast('Necesitas un jardinero para seleccionar las hierbas', 'warn')
+      return false
+    }
+    this.diet = diet
+    const needs = def.needs.map((n) => `${n.qty} ${ITEMS[n.item].name}`).join(', ') || 'sin insumos extra'
+    this.addLog('info', `Dieta del personal: ${def.label.toLowerCase()} (${needs}).`)
+    this.toast(`Dieta: ${def.label}`, 'good')
+    this.recordDecision(
+      `Elegir dieta ${def.label.toLowerCase()}`,
+      `${def.desc} Consumo diario: ${needs}. Efecto esperado: +${def.morale} moral si hay ingredientes.`,
+      0,
+      def.morale,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Saber campesino sobre plantas silvestres                            */
+  /* ------------------------------------------------------------------ */
+
+  investigatePlant(plantId: number): boolean {
+    const plant = this.wildPlants.find((p) => p.id === plantId)
+    if (!plant || plant.known) return false
+    const info = PLANT_INFO[plant.kind]
+    if (!this.hasQualification(info.researcher)) {
+      this.toast(`Necesitas ${QUALIFICATION_INFO[info.researcher].label} para investigarla`, 'warn')
+      return false
+    }
+    if (this.tasks.some((t) => t.type === 'investigar_planta' && t.data.plantId === plantId)) {
+      this.toast('Ya hay alguien investigando esa planta', 'info')
+      return false
+    }
+    this.createTask('investigar_planta', plant.x, plant.y, {
+      priority: 1,
+      work: 7,
+      data: { plantId },
+    })
+    this.addLog('info', `${QUALIFICATION_INFO[info.researcher].label} investigará una ${info.hidden.toLowerCase()}.`)
+    return true
+  }
+
+  private completePlantResearch(plant: WildPlant): void {
+    plant.known = true
+    plant.foundDay = this.day
+    this.stats.plantsIdentified++
+    const info = PLANT_INFO[plant.kind]
+    this.completePlantBenefits(plant.kind)
+    const extra =
+      plant.kind === 'cuerda'
+        ? ' Se cosecharon 4 rollos de cuerda.'
+        : plant.kind === 'medicinal'
+          ? ' Se sumaron 3 dosis al botiquín.'
+          : plant.kind === 'condimento'
+            ? ' Se sumaron 3 manojos a la cocina.'
+            : plant.kind === 'nutritiva'
+              ? ' Se sumaron 25 kg de verdura.'
+              : plant.kind === 'repelente'
+                ? ' Su olor reducirá las serpientes.'
+                : ' Ojo: atrae serpientes; conviene despejar la zona.'
+    this.addLog('good', `Planta identificada: ${info.label}. ${info.effect}${extra}`)
+    this.toast(`Descubierto: ${info.label}`, 'good')
+    this.recordDecision(
+      `Identificar ${info.label}`,
+      `${info.effect}${extra}`,
+      0,
+      1,
+      plant.kind === 'serpientes' ? 1 : 0,
+      'good',
+    )
+  }
+
+  revealPlantWithNeighbor(plantId: number): boolean {
+    const plant = this.wildPlants.find((p) => p.id === plantId)
+    if (!plant || plant.known) return false
+    if (this.neighborRelation < RELATION_REVEAL_MIN) {
+      this.toast(`Necesitas relación ${RELATION_REVEAL_MIN}+ para que un vecino te lo explique`, 'warn')
+      return false
+    }
+    if (this.day - this.lastRevealDay < RELATION_REVEAL_COOLDOWN) {
+      this.toast('El vecino vuelve en unos días', 'info')
+      return false
+    }
+    if (!this.finance.canAfford(RELATION_REVEAL_COST)) {
+      this.toast('No hay dinero para la consulta', 'bad')
+      return false
+    }
+    this.finance.spend(RELATION_REVEAL_COST, 'Consejo de vecino', this.day, this.dayTime)
+    this.lastRevealDay = this.day
+    this.neighborRelation = clamp(this.neighborRelation + 2, 0, 100)
+    plant.known = true
+    plant.foundDay = this.day
+    this.stats.plantsIdentified++
+    const info = PLANT_INFO[plant.kind]
+    this.completePlantBenefits(plant.kind)
+    this.addLog('good', `Un vecino de confianza te reveló: ${info.label}. ${info.hint}`)
+    this.toast(`Vecino: es ${info.label}`, 'good')
+    this.recordDecision(
+      `Consejo vecinal: ${info.label}`,
+      `${info.hint} Pagaste ${formatMoney(RELATION_REVEAL_COST)} y +2 relación.`,
+      -RELATION_REVEAL_COST,
+      1,
+      0,
+      'good',
+    )
+    return true
+  }
+
+  private completePlantBenefits(kind: WildPlantKind): void {
+    if (kind === 'cuerda') this.inventory.add('cuerda', 4, 3, this.day, this.day + 365)
+    else if (kind === 'medicinal') this.inventory.add('medicamento', 3, 0, this.day, this.day + 45)
+    else if (kind === 'condimento') this.inventory.add('condimento', 3, 0, this.day, this.day + 30)
+    else if (kind === 'nutritiva') this.inventory.add('verdura', 25, 0, this.day, this.day + 15)
   }
 
   /* ------------------------------------------------------------------ */
@@ -1804,6 +3492,7 @@ export class Game {
     this.over = true
     this.paused = true
     const morale = this.avgMorale()
+    this.stats.relation = this.neighborRelation
     const wastePct =
       (this.stats.wasteValue / Math.max(1, this.finance.totalExpense)) * 100
     const score = Math.round(
@@ -1830,6 +3519,14 @@ export class Game {
     if (this.stats.milkLost > 1) notes.push(`Se perdieron ${this.stats.milkLost.toFixed(0)} L de leche por logística.`)
     if (morale < 45) notes.push(`Moral promedio baja (${morale.toFixed(0)}/100): el equipo trabajó desmotivado.`)
     if (this.stats.tasksDone > 25) notes.push(`Se completaron ${this.stats.tasksDone} tareas: buena capacidad de ejecución.`)
+    if (this.stats.missionsFailed > 0) notes.push(`${this.stats.missionsFailed} misión(es) vencieron: ${formatMoney(this.stats.missionPenalty)} en penalidades.`)
+    if (this.stats.dangersFailed > 0) notes.push(`${this.stats.dangersFailed} amenaza(s) no se contuvieron a tiempo.`)
+    if (this.stats.plantsIdentified < 3) notes.push('Poca investigación de plantas silvestres: desconociste remedios, fibra y riesgos del campo.')
+    else notes.push(`Identificaste ${this.stats.plantsIdentified} plantas silvestres y aprovechaste el saber campesino.`)
+    if (this.stats.ppeIncidents > 0) notes.push(`${this.stats.ppeIncidents} incidente(s) por trabajar sin protección frente a calor o lluvia.`)
+    if (this.stats.loansTaken > 0) notes.push(`Usaste ${this.stats.loansTaken} préstamo(s); intereses y recargos: ${formatMoney(this.stats.loanInterest)}.`)
+    if (this.stats.tradesDone > 0) notes.push(`${this.stats.tradesDone} trueque(s) locales ahorraron ${formatMoney(this.stats.tradeSavings)} frente al pueblo.`)
+    notes.push(`Relación vecinal final: ${this.neighborRelation.toFixed(0)}/100; regalos recibidos: ${this.stats.relationGifts}.`)
 
     const report: GameReport = {
       victory,

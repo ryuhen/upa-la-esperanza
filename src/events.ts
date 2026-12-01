@@ -1,6 +1,7 @@
-import { ITEMS, type ItemId } from './config'
+import { ITEMS, WEED_WILDLIFE_THRESHOLD, type ItemId } from './config'
 import type { Game } from './game'
 import { ZONE_PARCELA } from './map'
+import { spawnEventMission } from './missions'
 import { T, type Animal } from './types'
 
 interface WeightedEvent {
@@ -115,7 +116,7 @@ export function triggerRandomEvent(game: Game): void {
     }
   })
 
-  add(1.6, () => {
+  add(1.6 + game.weedPressure * 1.5, () => {
     const zone = rng.chance(0.45) ? ZONE_PARCELA : randPastureZone(game)
     game.scatterWeeds(zone, 0.22)
     if (zone === ZONE_PARCELA) game.damageCrop(zone, 0.08)
@@ -161,13 +162,28 @@ export function triggerRandomEvent(game: Game): void {
     game.toast('Pelea de animales', 'warn')
   })
 
-  add(1.15, () => {
+  add(1.15 + game.weedPressure * 1.8, () => {
     const zone = rng.chance(0.5) ? ZONE_PARCELA : randPastureZone(game)
     game.damageCrop(zone, 0.12)
     game.damageFence(zone, 1)
     game.stats.incidents++
-    game.addLog('warn', 'Fauna silvestre entró a la finca: dañó cercas y pisoteó cultivos.')
+    const cause = game.weedPressure > WEED_WILDLIFE_THRESHOLD ? 'La maleza alta sirvió de refugio y ' : ''
+    game.addLog('warn', `${cause}fauna silvestre entró a la finca: dañó cercas y pisoteó cultivos.`)
     game.toast('Fauna silvestre en los cultivos', 'warn')
+  })
+
+  add(drySeason ? 0.7 : 0.35, () => {
+    game.spawnDanger('tigre')
+  })
+
+  add(game.isNight ? 1.1 : 0.25, () => {
+    game.spawnDanger('cuatreros')
+  })
+
+  add(game.snakeRisk * 2.2 + (game.weedPressure > WEED_WILDLIFE_THRESHOLD ? 0.4 : 0), () => {
+    if (!game.spawnDanger('serpiente')) {
+      game.scatterWeeds(randPastureZone(game), 0.12)
+    }
   })
 
   add(1.4, () => {
@@ -274,6 +290,9 @@ export function triggerRandomEvent(game: Game): void {
     roll -= e.w
     if (roll <= 0) {
       e.run()
+      if (rng.chance(0.16) && !game.activeMissions().some((m) => m.source === 'evento')) {
+        spawnEventMission(game)
+      }
       return
     }
   }

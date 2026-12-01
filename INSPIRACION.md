@@ -23,6 +23,22 @@ Hay muchos clones de Harvest Moon/Stardew Valley en JavaScript, Godot y Unity, p
 | [clock015/lofi-valley-engine-battle](https://github.com/clock015/lofi-valley-engine-battle) | React + Zustand + TS; motor headless | Simulación determinista separada de la vista; velocidades x1/x2/x4/x10; documentación de arquitectura. | Confirmación de que nuestro paso fijo y velocidades 1x/2x/4x son la dirección correcta; valorar **x10** solo para pruebas/docencia. |
 | [bangtutorial/lembah-kenanga](https://github.com/bangtutorial/lembah-kenanga) | Canvas 2D + ES modules, sin bundler | Render ordenado por eje Y, paso fijo a 60 Hz, temática rural indonesia, cero dependencias de arte. | Mejorar la **profundidad visual** con orden Y para animales/árboles y mantener la política de arte procedural sin assets externos. |
 
+## Sistemas incorporados en esta versión
+
+La versión actual ya lleva a la práctica varias ideas que en la revisión inicial eran propuestas:
+
+- **Indicadores ambientales visibles:** calor, lluvia, maleza y riesgo de serpientes en la barra superior y en el panel Campo.
+- **Protección del trabajador:** sombrero, botas y capa como segunda equipación; el estrés térmico y la fatiga por lluvia afectan moral, rendimiento y seguridad.
+- **Maleza con consecuencias:** la maleza alta eleva la probabilidad de fauna silvestre, plagas y serpientes; despejar o investigar plantas se vuelve una decisión preventiva.
+- **Plantas silvestres con saber campesino:** fibra para forja, medicinas, condimentos, verdura, plantas que atraen serpientes y plantas repelentes. Se revelan investigando con el oficio adecuado o con la confianza de un vecino.
+- **Personal con cualificación y capacidad:** solo tres tareas simultáneas, oficios que habilitan tareas concretas, formación de peones y contratos temporales que se pueden dar de baja.
+- **Obras, forja y herramientas:** albañil y herrero producen mejoras permanentes; las herramientas tienen durabilidad por material y se equipan por trabajador.
+- **Crédito, trueques y relación vecinal:** el banco y los vecinos ofrecen condiciones distintas; la relación abarata compras, amplía crédito y genera regalos.
+- **Misiones y amenazas con plazo:** recompensas, penalidades y especialistas obligan a priorizar bajo presión.
+- **Consecuencia visible:** cada decisión muestra su efecto inmediato sobre caja, moral y riesgo, y queda registrada para el *post-mortem*.
+
+Estos sistemas mantienen la calificación A/B/C/D existente; las métricas nuevas se reportan como evidencia para la discusión, no como un cambio arbitrario de la fórmula.
+
 ## Ideas priorizadas
 
 1. **Documentación de arquitectura**: crear `ARCHITECTURE.md` y `DEVLOG.md` siguiendo el ejemplo de `devhitp/FarmSimulator`. Ayuda a los estudiantes a leer el código como un sistema, no como un montón de archivos.
@@ -40,6 +56,7 @@ Hay muchos clones de Harvest Moon/Stardew Valley en JavaScript, Godot y Unity, p
 - Incluye **inventario FEFO**, vencimientos, mermas y equipos con mantenimiento/reparación/reposición.
 - Representa una **UPA venezolana** con temporada seca/lluviosa, intensidad moderada o severa y eventos legendarios.
 - Genera incidentes que crean **trabajo imprevisto**, evitando que el jugador solo repita una rutina.
+- Incorpora **cualificación, capacidad limitada, protección climática, plantas silvestres, obras, crédito y relación vecinal** como decisiones administrativas conectadas.
 - Termina con un **reporte ejecutivo** diseñado para discusión en clase, no solo con una pantalla de “ganaste”.
 - Está en **español** y se ejecuta en el navegador sin descargar assets ni instalar motores.
 

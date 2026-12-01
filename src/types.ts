@@ -88,6 +88,151 @@ export interface Animal {
   dirY: number
 }
 
+export type Qualification =
+  | 'peon'
+  | 'ordeñador'
+  | 'operador'
+  | 'veterinario'
+  | 'exterminador'
+  | 'cazador'
+  | 'vigilante'
+  | 'pescador'
+  | 'jardinero'
+  | 'cocinero'
+  | 'conuquero'
+  | 'albañil'
+  | 'herrero'
+
+export type Specialty = Exclude<Qualification, 'peon'>
+
+export interface Learning {
+  specialty: Specialty
+  endsDay: number
+  cost: number
+}
+
+export type DangerKind = 'tigre' | 'cuatreros' | 'serpiente'
+
+export interface Danger {
+  id: number
+  kind: DangerKind
+  title: string
+  detail: string
+  required: Qualification
+  x: number
+  y: number
+  startDay: number
+  deadlineDay: number
+  reward: number
+  penalty: number
+  status: 'activo' | 'resuelto' | 'fallido'
+}
+
+export type CropKind = 'forraje' | 'proteina' | 'hortaliza'
+export type DietKey = 'basica' | 'maiz' | 'proteica' | 'medicinal'
+
+export interface ConucoPlot {
+  id: number
+  crop: CropKind | null
+  plantedDay: number
+  readyDay: number
+  seedCost: number
+}
+
+export type ToolMaterial = 'madera' | 'hierro' | 'acero'
+export type ToolKind =
+  | 'machete'
+  | 'pala'
+  | 'martillo'
+  | 'hacha'
+  | 'fumigador'
+  | 'sombrero'
+  | 'botas'
+  | 'capa'
+
+export interface Tool {
+  id: number
+  kind: ToolKind
+  material: ToolMaterial
+  durability: number
+  maxDurability: number
+  workerId: number | null
+  slot: 'trabajo' | 'proteccion'
+}
+
+export type WildPlantKind =
+  | 'cuerda'
+  | 'medicinal'
+  | 'condimento'
+  | 'nutritiva'
+  | 'serpientes'
+  | 'repelente'
+
+export interface WildPlant {
+  id: number
+  kind: WildPlantKind
+  known: boolean
+  zoneId: number
+  x: number
+  y: number
+  foundDay: number
+}
+
+export type StructureKind =
+  | 'plaza'
+  | 'caney'
+  | 'casa'
+  | 'gallinero'
+  | 'jaula_cerdos'
+  | 'corral'
+  | 'jaula'
+
+export interface BuiltStructure {
+  id: number
+  kind: StructureKind
+  builtDay: number
+}
+
+export interface ConstructionProject {
+  id: number
+  kind: StructureKind
+  startDay: number
+  readyDay: number
+  cost: number
+  builder: Qualification
+}
+
+export type LenderId = 'banco' | 'vecinos'
+export type TradeSource = 'vecino' | 'lechero' | 'ganadero' | 'feriante'
+export type TradeEffect =
+  | { kind: 'item'; item: ItemId; qty: number }
+  | { kind: 'tool'; toolKind: ToolKind; material: ToolMaterial }
+  | { kind: 'milkBonus'; multiplier: number; days: number }
+  | { kind: 'sellCow'; price: number }
+
+export interface Loan {
+  id: number
+  lender: LenderId
+  principal: number
+  balance: number
+  rate: number
+  takenDay: number
+  dueDay: number
+  status: 'activo' | 'pagado' | 'vencido'
+}
+
+export interface TradeOffer {
+  id: number
+  source: TradeSource
+  title: string
+  detail: string
+  effect: TradeEffect
+  price: number
+  townPrice: number
+  expiresDay: number
+  qty: number
+}
+
 export interface Worker {
   id: number
   name: string
@@ -104,8 +249,14 @@ export interface Worker {
   salary: number
   color: string
   taskId: number | null
-  state: 'idle' | 'caminando' | 'trabajando'
+  state: 'idle' | 'caminando' | 'trabajando' | 'aprendiendo'
   note: string
+  qualification: Qualification
+  learning: Learning | null
+  toolId: number | null
+  gearToolId: number | null
+  heatStress: number
+  rainFatigue: number
 }
 
 export type TaskType =
@@ -118,11 +269,17 @@ export type TaskType =
   | 'cosechar'
   | 'fumigar'
   | 'desatascar'
+  | 'cazar_tigre'
+  | 'patrullar'
+  | 'cazar_serpiente'
+  | 'investigar_planta'
 
 export interface TaskData {
   equipmentId?: number
   animalId?: number
   zoneId?: number
+  dangerId?: number
+  plantId?: number
   radius?: number
 }
 
@@ -140,6 +297,62 @@ export interface Task {
   cost: number
   data: TaskData
   createdAt: number
+  dueDay?: number
+}
+
+export type MissionMetric =
+  | 'milkSold'
+  | 'tasksDone'
+  | 'repairs'
+  | 'irrigations'
+  | 'animalsTreated'
+  | 'fencesRepaired'
+  | 'fumigations'
+  | 'harvests'
+  | 'payrollsPaid'
+  | 'dangersResolved'
+  | 'plantsIdentified'
+
+export interface Mission {
+  id: number
+  title: string
+  detail: string
+  metric: MissionMetric
+  source: 'plan' | 'evento'
+  target: number
+  startValue: number
+  progress: number
+  startDay: number
+  deadlineDay: number
+  reward: number
+  penalty: number
+  moraleReward: number
+  moralePenalty: number
+  status: 'activa' | 'cumplida' | 'fallida'
+}
+
+export interface DecisionRecord {
+  day: number
+  time: number
+  label: string
+  detail: string
+  cash: number
+  morale: number
+  risk: number
+  kind: LogKind
+}
+
+export interface WorkerCandidate {
+  key: string
+  name: string
+  role: string
+  qualification: Qualification
+  skill: number
+  morale: number
+  salary: number
+  hireCost: number
+  color: string
+  note: string
 }
 
 export interface Equipment {

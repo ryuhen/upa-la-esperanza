@@ -51,6 +51,16 @@
             <span class="stat-value" id="st-morale">55</span>
             <span class="stat-note" id="st-morale-sub">5 trabajadores</span>
           </div>
+          <div class="stat stat-relation">
+            <span class="stat-label">Relación</span>
+            <span class="stat-value" id="st-relacion">35</span>
+            <span class="stat-note" id="st-relacion-sub">Bono 0% · 0 regalos</span>
+          </div>
+          <div class="stat stat-ambiente">
+            <span class="stat-label">Ambiente</span>
+            <span class="stat-value" id="st-ambiente">Maleza 0%</span>
+            <span class="stat-note" id="st-ambiente-sub">Serpientes 0%</span>
+          </div>
           <div class="stat stat-payroll">
             <span class="stat-label">Nómina</span>
             <span class="stat-value" id="st-payroll">Día 15</span>
@@ -75,6 +85,13 @@
         <section id="viewport">
           <canvas id="game" aria-label="Mapa de la UPA La Esperanza"></canvas>
           <div id="day-banner" class="day-banner" aria-live="polite"></div>
+          <div
+            id="decision-flash"
+            class="decision-flash hidden"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          ></div>
 
           <div id="pause-overlay" class="pause-overlay" hidden>
             <div class="pause-card">
@@ -103,12 +120,18 @@
             <button class="tab" data-tab="tareas">
               Tareas <span class="badge" id="badge-tareas">0</span>
             </button>
-            <button class="tab" data-tab="insumos">Insumos</button>
-            <button class="tab" data-tab="nomina">
-              Nómina <span class="badge warn hidden" id="badge-nomina">!</span>
+            <button class="tab" data-tab="misiones">
+              Misiones <span class="badge warn hidden" id="badge-misiones">0</span>
             </button>
+            <button class="tab" data-tab="personal">Personal</button>
+            <button class="tab" data-tab="insumos">Insumos</button>
+            <button class="tab" data-tab="campo">Campo</button>
             <button class="tab" data-tab="equipos">
               Equipos <span class="badge danger hidden" id="badge-equipos">0</span>
+            </button>
+            <button class="tab" data-tab="comercio">Comercio</button>
+            <button class="tab" data-tab="nomina">
+              Nómina <span class="badge warn hidden" id="badge-nomina">!</span>
             </button>
             <button class="tab" data-tab="registro">Registro</button>
           </nav>
