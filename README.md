@@ -1,0 +1,261 @@
+# UPA La Esperanza
+
+Simulador educativo 2D (vista superior) de gestión agropecuaria venezolana. El estudiante hereda una unidad de producción agrícola (UPA) en funcionamiento, con personal, animales, equipos e inventario, y debe sostenerla durante **30 días** tomando decisiones de planificación, organización, dirección y control.
+
+El juego está pensado para clases de administración, gerencia agropecuaria, producción animal o formación técnica. No requiere conexión a internet ni recursos externos: el mapa, los animales y el clima se dibujan de forma procedural sobre HTML5 Canvas.
+
+---
+
+## 1. Requisitos y ejecución
+
+- **Node.js 20.19+** (recomendado 22 o superior) y npm.
+- Navegador moderno de escritorio: Chrome, Edge, Firefox o Safari reciente.
+
+```bash
+cd granja-upa
+npm install
+npm run dev
+```
+
+Abre la dirección que muestra Vite (por defecto `http://localhost:5173`).
+
+Para generar una versión estática:
+
+```bash
+npm run build     # compila TypeScript y genera dist/
+npm run preview   # sirve dist/ localmente
+```
+
+El contenido de `dist/` puede publicarse en cualquier servidor estático (GitHub Pages, Netlify, un servidor escolar, etc.). No abras `dist/index.html` con doble clic: los módulos ES necesitan servirse por HTTP.
+
+---
+
+## 2. Objetivo de la campaña
+
+Llegar al **día 30** con la UPA en pie y una gestión defendible. La partida termina antes si ocurre alguna de estas fallas:
+
+- La caja cae por debajo de **-$1.500** (insolvencia).
+- **Todo el personal** abandona la unidad.
+- Se pierde **todo el rebaño bovino**.
+
+Ganar la campaña no equivale a obtener buena calificación: el reporte final evalúa cómo se llegó al día 30. La calificación va de **A** (excelente) a **D** (gestión deficiente).
+
+### Ritmo del juego
+
+| Concepto | Valor |
+|---|---|
+| 1 día de juego | 60 segundos reales a 1x |
+| Campaña completa | 30 días (30 min a 1x, 7,5 min a 4x) |
+| Temporadas | Seca (días 1–15) y lluviosa (días 16–30) |
+| Intensidad climática | Moderada o agresiva, sorteada por temporada |
+| Nómina | Cada 15 días |
+
+Controles:
+
+- **Espacio**: pausa / continuar.
+- **1, 2, 4**: velocidad de simulación.
+- **Clic en el mapa**: inspecciona un tile (cultivo, animal, suelo, instalación).
+- **Botones del panel lateral**: comprar, asignar, priorizar, irrigar, rotar, mantener, reparar, pagar nómina, reunión y capacitación.
+
+La pestaña de ayuda (botón **?**) pausa la partida y muestra las reglas. Al cerrarla, la simulación se reanuda.
+
+---
+
+## 3. Interfaz
+
+La barra superior muestra día, hora, clima, caja, moral promedio, leche del día y velocidad. El panel lateral tiene siete pestañas:
+
+| Pestaña | Para qué sirve |
+|---|---|
+| **Resumen** | KPIs, progreso, objetivos, alertas y decisiones rápidas. Es el tablero de control. |
+| **Potreros** | Estado de pasto, humedad, maleza, lodo y sombra por zona. Permite irrigar y rotar el rebaño. |
+| **Tareas** | Cola de trabajo con prioridad, responsable y avance. Permite asignar personal y activar la asignación automática. |
+| **Insumos** | Inventario por lotes, vencimientos (FEFO) y compra de concentrado, heno, vacunas, herbicida, combustible y medicamentos. |
+| **Nómina** | Trabajadores, sueldo, habilidad, moral y pago de la nómina pendiente. |
+| **Equipos** | Integridad, estado y costos de mantenimiento, reparación o reposición. |
+| **Registro** | Bitácora cronológica de decisiones, incidentes y resultados. |
+
+Al seleccionar un tile aparece una tarjeta con su descripción, tareas pendientes en la zona y acciones contextuales.
+
+---
+
+## 4. Sistemas simulados
+
+### Clima y suelo
+
+Cada temporada puede ser moderada o severa. La temporada seca trae calor, sequías y mayor riesgo de incendio; la lluviosa trae aguaceros, inundaciones y lodo. El pronóstico del día siguiente es visible en el Resumen, pero no es una garantía.
+
+La humedad, la biomasa del pasto, la maleza, el lodo y la sombra evolucionan tile a tile. El pastoreo prolongado agota el potrero; el pisoteo y la lluvia generan lodazales; la sombra y el agua reducen el estrés animal.
+
+### Plantas y animales
+
+- El pasto y el maíz crecen según luz, agua y fertilidad. El maíz maduro genera tareas de cosecha.
+- Las vacas producen leche según salud, estrés, alimentación y disponibilidad de la ordeñadora.
+- Los cerdos buscan sombra y lodo; las gallinas ponen huevos.
+- Los animales enfermos, heridos o estresados generan tareas de atención y pueden morir si se ignoran.
+
+### Tareas y personal
+
+Las tareas surgen del estado de la finca y de eventos: reparar cercas, fumigar, atender animales, desatascar el tractor, drenar lodazales, cosechar, combatir incendios. Cada tarea tiene prioridad, zona, costo eventual y avance.
+
+- **Asignación manual**: el estudiante decide quién hace qué.
+- **Asignación automática**: los trabajadores libres toman la tarea de mayor prioridad. Es cómoda, pero puede no coincidir con la estrategia del equipo.
+- La destreza, la moral y el cansancio afectan la velocidad de ejecución.
+
+### Inventario y costos
+
+Los insumos se compran por lote y se consumen bajo **FEFO** (*First Expired, First Out*): primero vence, primero sale. Los lotes vencidos se convierten en merma. El precio de los alimentos varía con el mercado.
+
+Toda compra, venta, reparación, nómina y pérdida queda registrada en la contabilidad. La leche se vende al cierre del día si el camión está operativo; si no, se pierde.
+
+### Nómina y moral
+
+La nómina se acumula cada 15 días. Pagarla a tiempo cuesta dinero, pero sostiene la moral; atrasarla ahorra caja hoy y deteriora el rendimiento, la producción y la permanencia del personal. La moral también sube con reuniones y capacitaciones, y baja con el exceso de trabajo y los conflictos.
+
+### Equipos
+
+Tractor, bomba de agua, ordeñadora, camión y picadora tienen integridad y fallas. Mantener preventivamente es barato; reparar es más caro; reponer es la opción más costosa. Un equipo averiado bloquea la actividad asociada (por ejemplo, sin camión no se vende la leche del día).
+
+### Eventos aleatorios
+
+Dependiendo de la temporada, el clima y el estado de la finca pueden ocurrir: lluvias torrenciales, sequías, inundaciones, incendios, plagas, maleza, peleas de animales, fauna silvestre, cuatreros, robo de insumos, tractor atascado, enfermedades y floración/rebrote. Algunos eventos crean tareas; otros solo dejan daños o pérdidas que hay que detectar en el Resumen y el Registro.
+
+---
+
+## 5. Las cuatro funciones administrativas
+
+| Función | Dónde se practica en el juego |
+|---|---|
+| **Planificar** | Leer el pronóstico, decidir si comprar alimento antes de la sequía, programar la rotación de potreros, prever la nómina y el mantenimiento, elegir prioridades. |
+| **Organizar** | Asignar tareas y personal, definir prioridades, administrar lotes FEFO, distribuir el rebaño entre potreros, decidir qué equipo reparar primero. |
+| **Dirigir** | Pagar a tiempo, convocar reuniones, capacitar, gestionar la moral y el ausentismo, comunicar prioridades al equipo. |
+| **Controlar** | Comparar caja, producción y merma; revisar tareas vencidas, integridad de equipos, incidentes y alertas; usar el reporte final para explicar resultados. |
+
+La tensión central es que **siempre hay algo que hacer** y los recursos son limitados: cada decisión compite con otra. El juego no premia la acción aislada, sino la coherencia entre lo que se planea, se organiza, se dirige y se controla.
+
+---
+
+## 6. Reporte final y calificación
+
+Al terminar la campaña se abre un reporte con:
+
+- Calificación **A/B/C/D** y puntaje.
+- Caja final, moral promedio, leche vendida, tareas completadas, merma, incidentes, reparaciones, animales perdidos y nóminas atrasadas.
+- Lectura del período con observaciones automáticas (positivas y negativas).
+- Gráfico de evolución de la caja al cierre de cada día.
+
+El puntaje combina caja final, leche vendida, tareas completadas, merma, moral, incidentes, atrasos de nómina, tareas pendientes y un bono por completar la campaña. Umbrales actuales:
+
+| Calificación | Puntaje |
+|---|---|
+| **A** | 2.400 o más |
+| **B** | 1.900 – 2.399 |
+| **C** | 1.400 – 1.899 |
+| **D** | Menos de 1.400 |
+
+El reporte es el insumo principal para el *post-mortem* en clase: no se discute solo “gané o perdí”, sino **qué decisiones explican el resultado**.
+
+---
+
+## 7. Guía de uso en el aula
+
+Propuesta para una sesión de 60–90 minutos:
+
+1. **Contexto (10 min).** Presentar la UPA, el objetivo y las cuatro funciones administrativas. Entregar una hoja de registro de decisiones.
+2. **Demostración (5 min).** Proyectar el mapa, abrir cada pestaña y mostrar una tarea, una compra y el pago de nómina.
+3. **Juego por equipos (25–35 min).** Equipos de 2–3 estudiantes, una laptop por equipo, velocidad 4x. Cada equipo designa un operador y un secretario que anota: día, decisión, costo y razón.
+4. **Cierre individual (5 min).** Cada estudiante escribe las tres decisiones que más impactaron el resultado y una que repetiría o cambiaría.
+5. **Post-mortem (20 min).** Proyectar 2–3 reportes finales. Comparar puntajes, merma, moral y nóminas atrasadas. Preguntar: ¿qué se planeó?, ¿qué se improvisó?, ¿qué señal de control se ignoró?, ¿qué haría sostenible la finca en una segunda campaña?
+
+Sugerencias de dinámica:
+
+- **Partida guiada**: todo el grupo juega la misma partida proyectada; las decisiones se votan y el docente opera.
+- **Competencia entre equipos**: misma versión y misma semilla si se desea comparación justa (ver sección 8).
+- **Roles rotativos**: planificador, jefe de personal, responsable de inventario y controlador; cada 10 días cambian de rol.
+- **Restricción pedagógica**: prohibido pagar la nómina en los primeros 10 días, o prohibido comprar insumos hasta el día 5, para forzar el análisis de consecuencias.
+- **Informe escrito**: cada equipo entrega un breve informe con diagnóstico, decisiones, resultados y recomendaciones.
+
+Preguntas de discusión recomendadas:
+
+1. ¿Qué alerta apareció primero y cuándo se atendió?
+2. ¿Se priorizó la producción o la sostenibilidad? ¿Cómo se nota en el reporte?
+3. ¿Qué costo tuvo ahorrar en mantenimiento o en nómina?
+4. ¿Qué decisiones fueron reactivas y cuáles preventivas?
+5. ¿Qué indicador usaría para decidir la rotación del rebaño en la próxima campaña?
+
+---
+
+## 8. Ajustes para el docente
+
+Casi todo el balance está centralizado en archivos pequeños y legibles:
+
+- `src/config.ts`: duración del día, días de campaña, caja inicial, precios, insumos, equipos y trabajadores.
+- `src/game.ts`: reglas de producción, consumo, costos, tareas, nómina y fórmula de puntaje.
+- `src/events.ts`: frecuencia y gravedad de los eventos aleatorios.
+- `src/map.ts`: tamaño del mapa, zonas, potreros, corrales y cultivos.
+- `src/render.ts`: dibujo procedural, cámara y clima.
+
+Para una campaña más corta, cambia `CAMPAIGN_DAYS`; para un día más rápido, reduce `DAY_SECONDS`; para más presión financiera, baja `START_CASH` o sube los sueldos. Si modificas la fórmula de puntaje en `endGame()`, revisa también los umbrales A/B/C/D y actualiza la tabla de este README.
+
+En modo desarrollo (`npm run dev`) existe una consola de depuración disponible como `window.__UPA__` con `{ game, renderer, hud }`. Sirve para demostraciones y pruebas; **no está disponible en la compilación de producción**. Ejemplo para cerrar una partida de demostración:
+
+```js
+window.__UPA__.game.endGame('Demostración docente', true)
+```
+
+---
+
+## 9. Arquitectura y rendimiento
+
+- **Vite + TypeScript + Canvas 2D**, sin dependencias de arte ni motores externos.
+- Simulación de paso fijo (0,25 s de juego) independiente del render.
+- Estado del mapa en arrays tipados; terreno y elementos estáticos se dibujan en canvases fuera de pantalla.
+- Actualización visual por tiles “sucios” y partículas de clima en espacio de pantalla, no en coordenadas de mundo.
+- HUD en DOM actualizado a baja frecuencia para no competir con el render.
+- El estado y la lógica están separados del dibujo: `Game` orquesta los sistemas; `Renderer` solo lee estado; `HUD` solo presenta y despacha acciones.
+
+Archivos principales:
+
+```text
+index.html          Estructura del HUD y modales
+src/main.ts         Arranque, bucle rAF, atajos y pausa por visibilidad
+src/config.ts       Constantes, insumos, equipos y trabajadores
+src/types.ts        Tipos y enums compartidos
+src/core.ts         RNG, formato y utilidades de tiempo
+src/map.ts          Construcción del mapa, zonas y consultas de terreno
+src/systems.ts      Clima, inventario FEFO, finanzas, equipos y etiquetas
+src/game.ts         Estado central, simulación, tareas, acciones y reporte
+src/events.ts       Eventos aleatorios ponderados
+src/render.ts       Cámara, terreno, entidades, clima y dibujo procedural
+src/ui.ts           Paneles, tarjetas, modales y cableado de acciones
+src/style.css       Tema visual y diseño responsivo
+```
+
+---
+
+## 10. Alcance y limitaciones
+
+Este es un **prototipo educativo**, no un modelo agronómico validado. Simplifica la fisiología vegetal, la nutrición animal, los mercados y la dinámica laboral para que las decisiones sean legibles en una clase.
+
+- Una sola finca y un solo escenario; no hay guardado/carga de partidas.
+- Sin multijugador ni sincronización entre equipos.
+- Diseñado para ratón y teclado en escritorio; el diseño se adapta a pantallas menores, pero no está optimizado para táctil.
+- Los eventos son probabilísticos: dos partidas pueden diferir aunque se tomen decisiones similares. Eso es parte del ejercicio, pero conviene discutirlo antes de comparar puntajes.
+
+Para una comparación justa entre equipos, se puede fijar la semilla en la creación de `Game` (por ejemplo, `new Game(0x5eed1234)` en `src/main.ts`) y usar la misma para todos. Si se deja sin argumento, cada partida usa una semilla distinta.
+
+---
+
+## 11. Solución de problemas
+
+- **El puerto 5173 está ocupado**: Vite elegirá otro puerto; usa la URL que imprima en consola.
+- **Error de versión de Node al instalar**: actualiza a Node 20.19+ o 22.12+.
+- **La página queda en blanco**: revisa la consola del navegador; suele ser una extensión o un bloqueo de módulos. Sirve siempre por `npm run dev` o `npm run preview`, no con `file://`.
+- **El juego se pausa solo**: al cambiar de pestaña o minimizar, la simulación se detiene para no perder días. Vuelve a la pestaña y continúa.
+- **La partida terminó antes de tiempo**: revisa el Registro; probablemente hubo insolvencia, renuncias masivas o pérdida total del rebaño.
+
+---
+
+## 12. Referencias e inspiración
+
+El archivo [`INSPIRACION.md`](INSPIRACION.md) resume proyectos públicos de GitHub revisados como referencia (simuladores de granja, juegos de gestión y proyectos educativos), con ideas priorizadas para evolucionar la UPA: histórico de precios, guardado local, objetivos escalonados, documentación de arquitectura y más.

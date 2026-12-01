@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#152b20" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%8C%BE%3C/text%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="UPA La Esperanza: simulador educativo de gestión agropecuaria 2D. Planifica, organiza, dirige y controla una unidad de producción venezolana durante 30 días."
+    />
+    <title>UPA La Esperanza · Simulador de gestión agropecuaria</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">🌾</div>
+          <div class="brand-copy">
+            <h1>UPA La Esperanza</h1>
+            <p>Simulador de gestión agropecuaria</p>
+          </div>
+        </div>
+
+        <div class="top-stats" aria-label="Estado general">
+          <div class="stat">
+            <span class="stat-label">Día</span>
+            <span class="stat-value" id="st-day">1 / 30</span>
+            <span class="stat-note" id="st-clock">06:00</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Estación</span>
+            <span class="stat-value" id="st-season">Seca</span>
+            <span class="stat-note" id="st-season-sub">Moderada</span>
+          </div>
+          <div class="stat stat-weather">
+            <span class="stat-label">Clima</span>
+            <span class="stat-value" id="st-weather">☀️ Despejado</span>
+            <span class="stat-note" id="st-weather-sub">24 °C</span>
+          </div>
+          <div class="stat stat-cash">
+            <span class="stat-label">Caja</span>
+            <span class="stat-value" id="st-cash">$6.000</span>
+            <span class="stat-note" id="st-cash-sub">Hoy: +$0 · −$0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Moral</span>
+            <span class="stat-value" id="st-morale">55</span>
+            <span class="stat-note" id="st-morale-sub">5 trabajadores</span>
+          </div>
+          <div class="stat stat-payroll">
+            <span class="stat-label">Nómina</span>
+            <span class="stat-value" id="st-payroll">Día 15</span>
+            <span class="stat-note" id="st-payroll-note">Al día</span>
+          </div>
+        </div>
+
+        <div class="top-actions">
+          <div class="speed-group" role="group" aria-label="Velocidad de la simulación">
+            <button class="speed-btn" id="btn-pause" data-speed="0" title="Pausar o continuar (Espacio)" aria-label="Pausar">
+              ⏸
+            </button>
+            <button class="speed-btn" data-speed="1" title="Velocidad normal (1)">1x</button>
+            <button class="speed-btn" data-speed="2" title="Velocidad doble (2)">2x</button>
+            <button class="speed-btn" data-speed="4" title="Velocidad cuádruple (4)">4x</button>
+          </div>
+          <button class="icon-btn" id="btn-help" title="Cómo jugar" aria-label="Ayuda">?</button>
+        </div>
+      </header>
+
+      <main id="layout">
+        <section id="viewport">
+          <canvas id="game" aria-label="Mapa de la UPA La Esperanza"></canvas>
+          <div id="day-banner" class="day-banner" aria-live="polite"></div>
+
+          <div id="pause-overlay" class="pause-overlay" hidden>
+            <div class="pause-card">
+              <span class="pause-icon" aria-hidden="true">⏸</span>
+              <div class="pause-copy">
+                <strong>Simulación en pausa</strong>
+                <span>Revisa tareas, insumos y equipos sin que avance el día.</span>
+              </div>
+              <button class="btn primary" data-action="resume">Continuar</button>
+            </div>
+          </div>
+
+          <div id="selected-card" class="selected-card" hidden></div>
+
+          <div class="map-hint">
+            <span><kbd>Clic</kbd> inspeccionar</span>
+            <span><kbd>Arrastrar</kbd> mover</span>
+            <span><kbd>Rueda</kbd> zoom</span>
+          </div>
+        </section>
+
+        <aside id="sidebar">
+          <nav id="tabs" aria-label="Secciones de gestión">
+            <button class="tab active" data-tab="resumen">Resumen</button>
+            <button class="tab" data-tab="potreros">Potreros</button>
+            <button class="tab" data-tab="tareas">
+              Tareas <span class="badge" id="badge-tareas">0</span>
+            </button>
+            <button class="tab" data-tab="insumos">Insumos</button>
+            <button class="tab" data-tab="nomina">
+              Nómina <span class="badge warn hidden" id="badge-nomina">!</span>
+            </button>
+            <button class="tab" data-tab="equipos">
+              Equipos <span class="badge danger hidden" id="badge-equipos">0</span>
+            </button>
+            <button class="tab" data-tab="registro">Registro</button>
+          </nav>
+          <div id="panel" class="panel"></div>
+          <div class="sidebar-foot">
+            <span>1 minuto real = 1 día</span>
+            <span id="st-seed">Partida</span>
+          </div>
+        </aside>
+      </main>
+
+      <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+      <div id="modal-root"></div>
+    </div>
+
+    <noscript>Este simulador necesita JavaScript habilitado para funcionar.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

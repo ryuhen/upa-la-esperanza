@@ -1,0 +1,21 @@
+# Dependencias y artefactos generados
+node_modules/
+dist/
+.vite/
+
+# Archivos locales / del sistema
+*.local
+*.log
+.DS_Store
+Thumbs.db
+
+# Variables de entorno (si se agrega algún servicio en el futuro)
+.env
+.env.*
+!.env.example
+
+# Pruebas y capturas temporales
+shots/
+artifacts/
+test-results/
+playwright-report/

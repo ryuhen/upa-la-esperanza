@@ -1,0 +1,388 @@
+import {
+  DAY_SECONDS,
+  EQUIPMENT_DEFS,
+  ITEMS,
+  MAP_H,
+  MAP_W,
+  type EquipmentKey,
+  type ItemId,
+} from './config'
+import { clamp, currentHour, RNG } from './core'
+import type { FarmMap } from './map'
+import type {
+  Equipment,
+  FinanceEntry,
+  Lot,
+  WeatherKind,
+} from './types'
+
+/* ------------------------------------------------------------------ */
+/* Clima y estaciones                                                  */
+/* ------------------------------------------------------------------ */
+
+export const WEATHER_LABEL: Record<WeatherKind, string> = {
+  despejado: 'Despejado',
+  nublado: 'Nublado',
+  llovizna: 'Llovizna',
+  lluvia: 'Lluvia',
+  tormenta: 'Tormenta',
+  calor: 'Ola de calor',
+}
+
+export const WEATHER_ICON: Record<WeatherKind, string> = {
+  despejado: '☀️',
+  nublado: '☁️',
+  llovizna: '🌦️',
+  lluvia: '🌧️',
+  tormenta: '⛈️',
+  calor: '🔥',
+}
+
+export class Weather {
+  season = 0 // 0 = seca, 1 = lluviosa
+  seasonIntensity = 1 // 1 = moderada, 2 = agresiva
+  kind: WeatherKind = 'despejado'
+  forecast: WeatherKind = 'despejado'
+  rain = 0
+  temp = 24
+  light = 0.5
+
+  newSeason(rng: RNG, season: number): void {
+    this.season = season
+    this.seasonIntensity = rng.chance(0.35) ? 2 : 1
+  }
+
+  private pick(rng: RNG): WeatherKind {
+    const wet = this.season === 1
+    const severe = this.seasonIntensity === 2
+    const r = rng.next()
+    if (!wet) {
+      if (severe) {
+        if (r < 0.4) return 'calor'
+        if (r < 0.7) return 'despejado'
+        if (r < 0.87) return 'nublado'
+        if (r < 0.96) return 'llovizna'
+        return 'tormenta'
+      }
+      if (r < 0.22) return 'calor'
+      if (r < 0.68) return 'despejado'
+      if (r < 0.9) return 'nublado'
+      if (r < 0.98) return 'llovizna'
+      return 'lluvia'
+    }
+    if (severe) {
+      if (r < 0.3) return 'tormenta'
+      if (r < 0.62) return 'lluvia'
+      if (r < 0.84) return 'llovizna'
+      if (r < 0.94) return 'nublado'
+      return 'calor'
+    }
+    if (r < 0.14) return 'tormenta'
+    if (r < 0.44) return 'lluvia'
+    if (r < 0.72) return 'llovizna'
+    if (r < 0.92) return 'nublado'
+    return 'despejado'
+  }
+
+  rollDay(rng: RNG): void {
+    this.kind = this.pick(rng)
+    this.forecast = this.pick(rng)
+  }
+
+  update(dayTime: number, drought: boolean, flood: boolean): void {
+    const h = currentHour(dayTime)
+    const curve = 21 + 9 * Math.sin(Math.PI * clamp((h - 6) / 12, 0, 1))
+    let t = curve
+    if (this.season === 0) t += 2.4 * this.seasonIntensity
+    else t -= 0.8
+    switch (this.kind) {
+      case 'calor': t += 4.5; break
+      case 'despejado': t += 0.6; break
+      case 'nublado': t -= 0.4; break
+      case 'llovizna': t -= 1.2; break
+      case 'lluvia': t -= 2.2; break
+      case 'tormenta': t -= 3; break
+    }
+    if (drought) t += 3.5
+    if (flood) t -= 2
+    this.temp = clamp(t, 14, 41)
+
+    const daylight = h >= 6 && h <= 18 ? Math.sin(Math.PI * ((h - 6) / 12)) : 0
+    const cloud = 1 - this.rain * 0.4
+    this.light = clamp(daylight * cloud, 0, 1)
+
+    const base: Record<WeatherKind, number> = {
+      despejado: 0,
+      nublado: 0,
+      llovizna: 0.28,
+      lluvia: 0.65,
+      tormenta: 1,
+      calor: 0,
+    }
+    this.rain = base[this.kind] * (this.seasonIntensity === 2 ? 1.12 : 1)
+  }
+
+  get isWet(): boolean {
+    return this.rain > 0.05
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Inventario con lotes y vencimiento (FEFO)                           */
+/* ------------------------------------------------------------------ */
+
+export interface ExpiredLot {
+  item: ItemId
+  qty: number
+  value: number
+}
+
+export class Inventory {
+  lots: Lot[] = []
+  private nextId = 1
+
+  add(item: ItemId, qty: number, unitCost: number, day: number, expiresDay: number): Lot {
+    const lot: Lot = { id: this.nextId++, item, qty, unitCost, expiresDay, boughtDay: day }
+    this.lots.push(lot)
+    return lot
+  }
+
+  total(item: ItemId): number {
+    let t = 0
+    for (const l of this.lots) if (l.item === item) t += l.qty
+    return t
+  }
+
+  value(): number {
+    let v = 0
+    for (const l of this.lots) v += l.qty * l.unitCost
+    return v
+  }
+
+  /** Consumo FEFO: primero vence, primero sale. Devuelve cantidad y valor consumido. */
+  consume(item: ItemId, qty: number): { qty: number; value: number } {
+    let left = qty
+    let value = 0
+    const sorted = this.lots
+      .filter((l) => l.item === item && l.qty > 0)
+      .sort((a, b) => a.expiresDay - b.expiresDay)
+    for (const lot of sorted) {
+      if (left <= 0) break
+      const take = Math.min(left, lot.qty)
+      lot.qty -= take
+      left -= take
+      value += take * lot.unitCost
+    }
+    this.lots = this.lots.filter((l) => l.qty > 0.001)
+    return { qty: qty - left, value }
+  }
+
+  expire(day: number): ExpiredLot[] {
+    const expired: ExpiredLot[] = []
+    for (const lot of this.lots) {
+      if (lot.expiresDay <= day && lot.qty > 0.001) {
+        expired.push({ item: lot.item, qty: lot.qty, value: lot.qty * lot.unitCost })
+      }
+    }
+    if (expired.length) {
+      this.lots = this.lots.filter((l) => l.expiresDay > day || l.qty <= 0.001)
+    }
+    return expired
+  }
+
+  sortedLots(): Lot[] {
+    return [...this.lots].sort((a, b) => a.expiresDay - b.expiresDay)
+  }
+
+  nearestExpiry(item: ItemId): number {
+    let best = Infinity
+    for (const l of this.lots) if (l.item === item && l.qty > 0) best = Math.min(best, l.expiresDay)
+    return best
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Finanzas                                                            */
+/* ------------------------------------------------------------------ */
+
+export class Finance {
+  cash: number
+  incomeToday = 0
+  expenseToday = 0
+  totalIncome = 0
+  totalExpense = 0
+  entries: FinanceEntry[] = []
+
+  constructor(startCash: number) {
+    this.cash = startCash
+  }
+
+  canAfford(amount: number): boolean {
+    return this.cash >= amount
+  }
+
+  income(amount: number, concept: string, day: number, time: number): void {
+    this.cash += amount
+    this.incomeToday += amount
+    this.totalIncome += amount
+    this.push(day, time, concept, amount, 'income')
+  }
+
+  spend(amount: number, concept: string, day: number, time: number): void {
+    this.cash -= amount
+    this.expenseToday += amount
+    this.totalExpense += amount
+    this.push(day, time, concept, -amount, 'expense')
+  }
+
+  private push(day: number, time: number, concept: string, amount: number, kind: 'income' | 'expense'): void {
+    this.entries.push({ day, time, concept, amount, kind })
+    if (this.entries.length > 250) this.entries.splice(0, this.entries.length - 250)
+  }
+
+  resetDaily(): void {
+    this.incomeToday = 0
+    this.expenseToday = 0
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Equipos: desgaste, fallas, mantenimiento                            */
+/* ------------------------------------------------------------------ */
+
+export class EquipmentManager {
+  list: Equipment[] = []
+  private nextId = 1
+
+  constructor() {
+    for (const def of EQUIPMENT_DEFS) {
+      this.list.push({
+        id: this.nextId++,
+        key: def.key,
+        name: def.name,
+        icon: def.icon,
+        integrity: def.key === 'tractor' ? 62 : def.key === 'picadora' ? 55 : 82,
+        broken: false,
+        maintenanceCost: def.maintenanceCost,
+        repairCost: def.repairCost,
+        replaceCost: def.replaceCost,
+        effect: def.effect,
+      })
+    }
+  }
+
+  get(key: EquipmentKey): Equipment {
+    return this.list.find((e) => e.key === key)!
+  }
+
+  operational(key: EquipmentKey): boolean {
+    const e = this.get(key)
+    return !!e && !e.broken
+  }
+
+  /** Desgaste diario y probabilidad de falla. Devuelve los equipos que fallaron. */
+  dailyWear(rng: RNG): Equipment[] {
+    const failed: Equipment[] = []
+    for (const e of this.list) {
+      if (e.broken) continue
+      e.integrity = clamp(e.integrity - rng.range(0.9, 2.4), 0, 100)
+      const p = 0.004 + (100 - e.integrity) * 0.00095
+      if (rng.chance(p)) {
+        e.broken = true
+        e.integrity = Math.min(e.integrity, 35)
+        failed.push(e)
+      }
+    }
+    return failed
+  }
+
+  use(key: EquipmentKey, wear: number): void {
+    const e = this.get(key)
+    if (!e || e.broken) return
+    e.integrity = clamp(e.integrity - wear, 0, 100)
+  }
+
+  maintain(e: Equipment): void {
+    e.integrity = clamp(e.integrity + 18, 0, 100)
+  }
+
+  repair(e: Equipment): void {
+    e.broken = false
+    e.integrity = Math.max(85, e.integrity)
+  }
+
+  replace(e: Equipment): void {
+    e.broken = false
+    e.integrity = 100
+  }
+
+  brokenList(): Equipment[] {
+    return this.list.filter((e) => e.broken)
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Búsqueda de rutas (BFS uniforme sobre la cuadrícula)                */
+/* ------------------------------------------------------------------ */
+
+const N = MAP_W * MAP_H
+
+export class Pathfinder {
+  private prev = new Int32Array(N)
+  private seen = new Int32Array(N)
+  private queue = new Int32Array(N)
+  private stamp = 0
+
+  find(map: FarmMap, sx: number, sy: number, gx: number, gy: number, forAnimal: boolean): number[] {
+    if (!map.inside(sx, sy) || !map.inside(gx, gy)) return []
+    const start = map.idx(sx, sy)
+    const goal = map.idx(gx, gy)
+    if (start === goal) return []
+    this.stamp++
+    const stamp = this.stamp
+    const { queue, seen, prev } = this
+    let head = 0
+    let tail = 0
+    queue[tail++] = start
+    seen[start] = stamp
+    prev[start] = -1
+    const w = map.w
+    while (head < tail) {
+      const cur = queue[head++]
+      if (cur === goal) break
+      const cx = cur % w
+      const cy = (cur / w) | 0
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + (d === 0 ? 1 : d === 1 ? -1 : 0)
+        const ny = cy + (d === 2 ? 1 : d === 3 ? -1 : 0)
+        if (!map.isWalkable(nx, ny, forAnimal)) continue
+        const ni = nx + ny * w
+        if (seen[ni] === stamp) continue
+        seen[ni] = stamp
+        prev[ni] = cur
+        queue[tail++] = ni
+      }
+    }
+    if (seen[goal] !== stamp) return []
+    const path: number[] = []
+    let cur = prev[goal]
+    while (cur !== -1 && cur !== start) {
+      path.push(cur)
+      cur = prev[cur]
+    }
+    path.reverse()
+    return path
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Precios y utilidades                                                */
+/* ------------------------------------------------------------------ */
+
+export function itemDef(item: ItemId) {
+  return ITEMS[item]
+}
+
+export function seasonName(season: number): string {
+  return season === 0 ? 'Temporada seca' : 'Temporada lluviosa'
+}
