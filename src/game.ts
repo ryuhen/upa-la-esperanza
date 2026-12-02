@@ -15,11 +15,26 @@ import {
   EVENT_MAX_SECONDS,
   EVENT_MIN_SECONDS,
   EGG_PRICE,
+  EXHAUSTED_ENERGY,
   HEN_NAMES,
   HIRING_PROFILES,
+  HUNGRY_THRESHOLD,
+  IDLE_ENERGY_RECOVERY,
+  IDLE_HUNGER_GAIN,
   IRRIGATION_COST,
   IRRIGATION_FUEL,
   ITEMS,
+  MEAL_COST,
+  MEAL_HUNGER_REDUCTION,
+  MOVE_ENERGY_DRAIN,
+  REST_ENERGY_RECOVERY,
+  REST_UNTIL_ENERGY,
+  STARVING_THRESHOLD,
+  TASK_FAIL_PROGRESS,
+  TASK_SUCCESS_MAX,
+  TASK_SUCCESS_MIN,
+  WORK_ENERGY_DRAIN,
+  WORK_HUNGER_GAIN,
   LENDER_INFO,
   MATERIAL_DURABILITY,
   NEIGHBOR_DAYS,
@@ -175,6 +190,10 @@ export interface GameReport {
     relationDonations: number
     plantsIdentified: number
     ppeIncidents: number
+    taskFailures: number
+    mealsServed: number
+    mealsPaid: number
+    exhaustions: number
   }
   morale: number
   notes: string[]
@@ -288,6 +307,10 @@ export class Game {
     relationDonations: 0,
     plantsIdentified: 0,
     ppeIncidents: 0,
+    taskFailures: 0,
+    mealsServed: 0,
+    mealsPaid: 0,
+    exhaustions: 0,
   }
 
   onToast?: (text: string, kind: LogKind) => void
@@ -307,6 +330,20 @@ export class Game {
     this.rng = new RNG(this.seed)
     this.map = createFarm(this.rng)
     this.finance = new Finance(START_CASH)
+    this.finance.journal(
+      'Apertura: capital inicial de la UPA',
+      1,
+      0,
+      [
+        { account: 'caja', debit: START_CASH, credit: 0 },
+        { account: 'patrimonio', debit: 0, credit: START_CASH },
+      ],
+      {
+        category: 'otro',
+        kind: 'neutral',
+        detail: 'Saldo con el que arranca la finca; permite cuadrar la caja en el libro mayor.',
+      },
+    )
 
     this.weather.newSeason(this.rng, 0)
     this.weather.rollDay(this.rng)
@@ -523,8 +560,20 @@ export class Game {
     }
   }
 
+  /** Motivo por el que un trabajador no puede tomar una tarea (null si está apto). */
+  workerReadiness(worker: Worker): string | null {
+    if (worker.learning) return 'está estudiando'
+    if (worker.energy < EXHAUSTED_ENERGY) return 'está agotado; necesita descansar'
+    if (worker.hunger >= STARVING_THRESHOLD) return 'tiene demasiada hambre; dale de comer'
+    if (worker.state === 'descansando') return 'está descansando'
+    return null
+  }
+
   canWorkerDo(worker: Worker, task: Task): boolean {
     if (worker.learning || worker.taskId !== null) return false
+    if (worker.state === 'descansando') return false
+    if (worker.energy < EXHAUSTED_ENERGY) return false
+    if (worker.hunger >= STARVING_THRESHOLD) return false
     const need = this.taskRequirement(task)
     if (need && worker.qualification !== need) return false
     const tool = this.taskTool(task)
@@ -744,13 +793,22 @@ export class Game {
       if (camion) {
         const price = this.market.milkPrice * (this.milkBonusDays > 0 ? this.milkBonusMultiplier : 1)
         const revenue = this.milkToday * price
-        this.finance.income(revenue, `Venta de leche (${this.milkToday.toFixed(1)} L)`, this.day, this.dayTime)
+        this.finance.income(revenue, `Venta de leche (${this.milkToday.toFixed(1)} L)`, this.day, this.dayTime, {
+          category: 'venta',
+          counterAccount: 'ingresos_operativos',
+          detail: `${this.milkToday.toFixed(1)} litros a ${formatMoney(price)}/L.`,
+        })
         this.stats.milkSold += this.milkToday
         this.addLog('good', `Se vendieron ${this.milkToday.toFixed(1)} L de leche por $${revenue.toFixed(0)}.`)
       } else {
         this.milkLostToday = this.milkToday
         this.stats.milkLost += this.milkToday
-        this.stats.wasteValue += this.milkToday * this.market.milkPrice
+        const lostValue = this.milkToday * this.market.milkPrice
+        this.stats.wasteValue += lostValue
+        this.finance.loss(lostValue, `Leche perdida por camión averiado (${this.milkToday.toFixed(1)} L)`, this.day, this.dayTime, {
+          category: 'merma',
+          detail: 'Sin camión operativo la leche no se puede vender; el inventario se da de baja.',
+        })
         this.addLog('bad', `El camión está averiado: se perdieron ${this.milkToday.toFixed(1)} L de leche.`)
       }
     }
@@ -758,9 +816,18 @@ export class Game {
     if (this.eggsToday > 0.1) {
       if (camion) {
         const revenue = this.eggsToday * this.market.eggPrice
-        this.finance.income(revenue, `Venta de huevos (${this.eggsToday.toFixed(0)})`, this.day, this.dayTime)
+        this.finance.income(revenue, `Venta de huevos (${this.eggsToday.toFixed(0)})`, this.day, this.dayTime, {
+          category: 'venta',
+          counterAccount: 'ingresos_operativos',
+          detail: `${this.eggsToday.toFixed(0)} huevos a ${formatMoney(this.market.eggPrice)}/u.`,
+        })
       } else {
-        this.stats.wasteValue += this.eggsToday * this.market.eggPrice
+        const lostValue = this.eggsToday * this.market.eggPrice
+        this.stats.wasteValue += lostValue
+        this.finance.loss(lostValue, `Huevos perdidos por camión averiado (${this.eggsToday.toFixed(0)})`, this.day, this.dayTime, {
+          category: 'merma',
+          detail: 'Sin transporte los huevos no llegan al mercado.',
+        })
       }
     }
 
@@ -801,6 +868,10 @@ export class Game {
     for (const lot of expired) {
       this.stats.wasteValue += lot.value
       this.wasteToday += lot.value
+      this.finance.loss(lot.value, `Merma por vencimiento: ${lot.qty.toFixed(0)} de ${lot.item}`, this.day, this.dayTime, {
+        category: 'merma',
+        detail: `Lote de ${lot.item} vencido; se da de baja del inventario.`,
+      })
       this.addLog(
         'warn',
         `Merma por vencimiento: ${lot.qty.toFixed(0)} de ${lot.item} ($${lot.value.toFixed(0)}).`,
@@ -936,6 +1007,8 @@ export class Game {
         gearToolId: null,
         heatStress: 0,
         rainFatigue: 0,
+        energy: 100,
+        hunger: 12 + (i % 3) * 4,
       })
     })
   }
@@ -1482,14 +1555,35 @@ export class Game {
 
   private simulateWorkers(dt: number): void {
     for (const w of this.workers) {
+      const hungerBefore = w.hunger
+
       if (w.learning) {
         w.state = 'aprendiendo'
+        w.energy = clamp(w.energy + IDLE_ENERGY_RECOVERY * dt, 0, 100)
+        w.hunger = clamp(w.hunger + IDLE_HUNGER_GAIN * dt, 0, 100)
+        this.noteHungerCrossing(w, hungerBefore)
+        this.maybeAutoFeed(w)
         continue
       }
+
       if (w.taskId === null) {
-        w.state = 'idle'
+        if (w.state === 'descansando') {
+          w.energy = clamp(w.energy + REST_ENERGY_RECOVERY * dt, 0, 100)
+          w.hunger = clamp(w.hunger + IDLE_HUNGER_GAIN * 0.5 * dt, 0, 100)
+          if (w.energy >= REST_UNTIL_ENERGY) {
+            w.state = 'idle'
+            this.addLog('good', `${w.name} terminó su descanso y vuelve a estar disponible.`)
+          }
+        } else {
+          w.state = 'idle'
+          w.energy = clamp(w.energy + IDLE_ENERGY_RECOVERY * dt, 0, 100)
+          w.hunger = clamp(w.hunger + IDLE_HUNGER_GAIN * dt, 0, 100)
+        }
+        this.noteHungerCrossing(w, hungerBefore)
+        this.maybeAutoFeed(w)
         continue
       }
+
       const task = this.tasks.find((t) => t.id === w.taskId)
       if (!task) {
         w.taskId = null
@@ -1497,8 +1591,25 @@ export class Game {
         continue
       }
 
+      // El hambre extrema obliga a comer: si no hay comida ni caja, el peón se detiene.
+      if (w.hunger >= STARVING_THRESHOLD && !this.serveMeal(w, true)) {
+        this.releaseWorkerTask(w)
+        w.state = 'descansando'
+        this.addLog('bad', `${w.name} no puede seguir: tiene hambre y no hay comida ni caja para una ración.`)
+        this.toast(`${w.name} necesita comer`, 'bad')
+        continue
+      }
+
+      // El agotamiento obliga a descansar y libera la tarea para otro trabajador.
+      if (w.energy <= EXHAUSTED_ENERGY) {
+        this.sendToRest(w)
+        continue
+      }
+
       if (w.state === 'caminando') {
-        this.followPath(w, dt, w.speed * (0.72 + w.morale / 250))
+        this.followPath(w, dt, w.speed * (0.72 + w.morale / 250) * this.workerPaceFactor(w))
+        w.energy = clamp(w.energy - MOVE_ENERGY_DRAIN * dt, 0, 100)
+        w.hunger = clamp(w.hunger + WORK_HUNGER_GAIN * 0.5 * dt, 0, 100)
         if (!w.path.length) w.state = 'trabajando'
       }
 
@@ -1513,6 +1624,7 @@ export class Game {
         let rate = w.skill * (0.55 + w.morale / 120) * 1.55
         if (this.structures.some((s) => s.kind === 'caney')) rate *= 1.15
         rate *= clamp(1 - (w.heatStress + w.rainFatigue) / 240, 0.45, 1)
+        rate *= this.workerSpeedFactor(w)
         if (task.type === 'drenar' || task.type === 'desatascar') {
           rate *= this.equipment.operational('tractor') ? 1.35 : 0.55
         }
@@ -1525,9 +1637,194 @@ export class Game {
         if (task.type === 'atender_animal') rate *= w.skill >= 0.9 ? 1.15 : 0.85
 
         task.done += rate * dt
+        w.energy = clamp(w.energy - WORK_ENERGY_DRAIN * dt, 0, 100)
+        w.hunger = clamp(w.hunger + WORK_HUNGER_GAIN * dt, 0, 100)
         w.morale = clamp(w.morale - 0.015 * dt, 0, 100)
-        if (task.done >= task.work) this.completeTask(task, w)
+        this.noteHungerCrossing(w, hungerBefore)
+
+        if (w.energy <= EXHAUSTED_ENERGY) {
+          this.sendToRest(w)
+          continue
+        }
+        if (task.done >= task.work) this.attemptCompleteTask(task, w)
       }
+
+      this.maybeAutoFeed(w)
+    }
+  }
+
+  /** Velocidad relativa según energía y hambre; también se muestra en la interfaz. */
+  workerSpeedFactor(worker: Worker): number {
+    const energy = clamp(0.55 + (worker.energy / 100) * 0.45, 0.4, 1)
+    const hungerPenalty = Math.max(0, worker.hunger - HUNGRY_THRESHOLD)
+    const hunger = clamp(1 - hungerPenalty / 130, 0.55, 1)
+    return energy * hunger
+  }
+
+  /** Factor de desplazamiento: un peón agotado o hambriento camina más lento. */
+  private workerPaceFactor(worker: Worker): number {
+    return clamp(0.7 + this.workerSpeedFactor(worker) * 0.3, 0.7, 1)
+  }
+
+  /** Probabilidad de éxito de una tarea según habilidad y estado del trabajador. */
+  taskSuccessChance(worker: Worker, task: Task): number {
+    let chance = TASK_SUCCESS_MIN + (TASK_SUCCESS_MAX - TASK_SUCCESS_MIN) * clamp(worker.skill, 0, 1)
+    chance += (worker.morale - 50) / 400
+    chance += (worker.energy - 50) / 500
+    chance -= Math.max(0, worker.hunger - HUNGRY_THRESHOLD) / 350
+    chance -= (worker.heatStress + worker.rainFatigue) / 900
+    const need = this.taskRequirement(task)
+    if (need && worker.qualification === need) chance += 0.05
+    const tool = this.taskTool(task)
+    if (tool && this.toolForWorker(worker)?.kind === tool) chance += 0.04
+    return clamp(chance, TASK_SUCCESS_MIN, TASK_SUCCESS_MAX)
+  }
+
+  private attemptCompleteTask(task: Task, worker: Worker): void {
+    if (this.rng.chance(this.taskSuccessChance(worker, task))) {
+      this.completeTask(task, worker)
+    } else {
+      this.failTask(task, worker)
+    }
+  }
+
+  private failTask(task: Task, worker: Worker): void {
+    this.stats.taskFailures++
+    task.done = Math.max(0, task.done - task.work * TASK_FAIL_PROGRESS)
+    worker.morale = clamp(worker.morale - 3, 0, 100)
+    worker.energy = clamp(worker.energy - 3, 0, 100)
+    const chance = Math.round(this.taskSuccessChance(worker, task) * 100)
+    this.addLog(
+      'warn',
+      `Fallo en "${task.title}": ${worker.name} debió repetir ${Math.round(TASK_FAIL_PROGRESS * 100)}% del trabajo (${chance}% de éxito).`,
+    )
+    this.toast(`✖ ${task.title}: hubo que repetir`, 'warn')
+    this.recordDecision(
+      `Fallo: ${task.title}`,
+      `La habilidad de ${worker.name} (${(worker.skill * 100).toFixed(0)}%) y su estado físico dejan ${chance}% de éxito; se perdió parte del avance.`,
+      0,
+      -3,
+      1,
+      'bad',
+    )
+  }
+
+  private noteHungerCrossing(worker: Worker, before: number): void {
+    if (before < HUNGRY_THRESHOLD && worker.hunger >= HUNGRY_THRESHOLD && worker.hunger < STARVING_THRESHOLD) {
+      this.addLog('warn', `${worker.name} tiene hambre: su rendimiento baja. Dale de comer desde Personal.`)
+    }
+  }
+
+  /** Da de comer automáticamente cuando el hambre es crítica. */
+  private maybeAutoFeed(worker: Worker): void {
+    if (worker.hunger >= STARVING_THRESHOLD) this.serveMeal(worker, true)
+  }
+
+  /**
+   * Sirve una ración: usa 1 verdura o 1 pescado del almacén; si no hay,
+   * compra la comida por MEAL_COST. Devuelve true si el trabajador comió.
+   */
+  private serveMeal(worker: Worker, auto: boolean): boolean {
+    let source = 'verdura'
+    let meal = this.inventory.consume('verdura', 1)
+    if (meal.qty < 1) {
+      meal = this.inventory.consume('pescado', 1)
+      source = 'pescado'
+    }
+
+    if (meal.qty >= 1) {
+      worker.hunger = clamp(worker.hunger - MEAL_HUNGER_REDUCTION, 0, 100)
+      worker.morale = clamp(worker.morale + 1.2, 0, 100)
+      this.stats.mealsServed++
+      this.addLog('good', `${worker.name} comió ${source === 'pescado' ? 'pescado' : 'verduras'} de la despensa.`)
+      return true
+    }
+
+    if (!this.finance.canAfford(MEAL_COST)) {
+      if (!auto) this.toast('No hay comida en la despensa ni caja para comprarla', 'bad')
+      return false
+    }
+
+    this.finance.spend(MEAL_COST, `Comida de ${worker.name}`, this.day, this.dayTime, {
+      category: 'nomina',
+      counterAccount: 'gastos_personal',
+      detail: 'Ración comprada fuera de la finca porque no había verdura ni pescado.',
+    })
+    worker.hunger = clamp(worker.hunger - MEAL_HUNGER_REDUCTION, 0, 100)
+    worker.morale = clamp(worker.morale + 1.2, 0, 100)
+    this.stats.mealsServed++
+    this.stats.mealsPaid++
+    this.addLog('info', `${worker.name} comió una ración comprada por ${formatMoney(MEAL_COST)}.`)
+    return true
+  }
+
+  feedWorker(workerId: number): boolean {
+    const worker = this.workers.find((w) => w.id === workerId)
+    if (!worker) return false
+    if (worker.hunger < 8) {
+      this.toast(`${worker.name} no tiene hambre`, 'info')
+      return false
+    }
+    const ok = this.serveMeal(worker, false)
+    if (ok) this.toast(`${worker.name} comió`, 'good')
+    return ok
+  }
+
+  feedCrew(): number {
+    let served = 0
+    for (const worker of this.workers) {
+      if (worker.hunger >= HUNGRY_THRESHOLD && this.serveMeal(worker, false)) served++
+    }
+    if (!served) this.toast('Nadie necesitaba comer o faltó comida', 'info')
+    return served
+  }
+
+  restWorker(workerId: number): boolean {
+    const worker = this.workers.find((w) => w.id === workerId)
+    if (!worker) return false
+    if (worker.learning) {
+      this.toast(`${worker.name} está en capacitación`, 'info')
+      return false
+    }
+    if (worker.taskId === null && worker.state === 'descansando') return true
+    this.releaseWorkerTask(worker)
+    worker.state = 'descansando'
+    worker.path = []
+    this.addLog('info', `${worker.name} fue enviado a descansar.`)
+    this.toast(`${worker.name} descansa`, 'good')
+    this.recordDecision(
+      `Descanso de ${worker.name}`,
+      `Energía ${worker.energy.toFixed(0)}%; recupera fuerzas hasta ${REST_UNTIL_ENERGY}% antes de volver a tareas.`,
+      0,
+      0,
+      0,
+      'info',
+    )
+    return true
+  }
+
+  private sendToRest(worker: Worker): void {
+    this.releaseWorkerTask(worker)
+    worker.state = 'descansando'
+    worker.path = []
+    this.stats.exhaustions++
+    this.addLog('bad', `${worker.name} se agotó y se retira a descansar.`)
+    this.toast(`${worker.name} necesita descansar`, 'warn')
+    this.recordDecision(
+      `Agotamiento de ${worker.name}`,
+      'Sin energía no puede trabajar: la tarea queda libre y el peón descansa hasta recuperarse.',
+      0,
+      0,
+      1,
+      'warn',
+    )
+  }
+
+  private releaseWorkerTask(worker: Worker): void {
+    if (worker.taskId !== null) {
+      const task = this.tasks.find((t) => t.id === worker.taskId)
+      if (task) task.workerId = null
+      worker.taskId = null
     }
   }
 
@@ -1869,6 +2166,35 @@ export class Game {
     return this.assignWorkerToTask(w, task)
   }
 
+  /** Asigna una tarea a un trabajador concreto elegido por el jugador. */
+  assignTaskToWorker(taskId: number, workerId: number): boolean {
+    const task = this.tasks.find((t) => t.id === taskId)
+    const worker = this.workers.find((w) => w.id === workerId)
+    if (!task || !worker) return false
+    if (task.workerId === worker.id) return true
+    if (worker.taskId !== null) {
+      this.toast(`${worker.name} ya está ocupado en otra tarea`, 'warn')
+      return false
+    }
+    if (task.workerId === null && this.assignedTaskCount >= MAX_CONCURRENT_TASKS) {
+      this.toast(`Solo ${MAX_CONCURRENT_TASKS} tareas pueden ejecutarse a la vez`, 'warn')
+      return false
+    }
+    const reason = this.workerReadiness(worker)
+    if (reason) {
+      this.toast(`${worker.name} no puede: ${reason}`, 'warn')
+      return false
+    }
+    if (!this.canWorkerDo(worker, task)) {
+      const need = this.taskRequirement(task)
+      const tool = this.taskTool(task)
+      const missing = need ? QUALIFICATION_INFO[need].label : tool ? `herramienta ${tool}` : 'los requisitos de la tarea'
+      this.toast(`${worker.name} no cumple: falta ${missing}`, 'warn')
+      return false
+    }
+    return this.assignWorkerToTask(worker, task)
+  }
+
   cycleTaskPriority(taskId: number): void {
     const task = this.tasks.find((t) => t.id === taskId)
     if (!task) return
@@ -1958,7 +2284,11 @@ export class Game {
     }
 
     if (task.cost > 0) {
-      this.finance.spend(task.cost, `Tarea: ${task.title}`, this.day, this.dayTime)
+      this.finance.spend(task.cost, `Tarea: ${task.title}`, this.day, this.dayTime, {
+        category: 'tarea',
+        counterAccount: 'gastos_operativos',
+        detail: `Insumos y jornal para completar la tarea (${worker.name}).`,
+      })
     }
 
     const assigned = this.workers.find((w) => w.id === task.workerId) ?? worker
@@ -2163,7 +2493,11 @@ export class Game {
       this.toast('Caja insuficiente para esa compra', 'bad')
       return false
     }
-    this.finance.spend(price, `Compra de ${def.name}`, this.day, this.dayTime)
+    this.finance.spend(price, `Compra de ${def.name}`, this.day, this.dayTime, {
+      category: 'compra',
+      counterAccount: 'inventario',
+      detail: `${def.pack} ${def.unit} entran al almacén; vencen el día ${this.day + def.expiryDays}.`,
+    })
     this.inventory.add(item, def.pack, price / def.pack, this.day, this.day + def.expiryDays)
     if (item === 'concentrado' || item === 'heno') this.stats.feedBought += def.pack
     this.addLog(
@@ -2197,7 +2531,11 @@ export class Game {
       this.toast('Caja insuficiente para el mantenimiento', 'bad')
       return false
     }
-    this.finance.spend(eq.maintenanceCost, `Mantenimiento: ${eq.name}`, this.day, this.dayTime)
+    this.finance.spend(eq.maintenanceCost, `Mantenimiento: ${eq.name}`, this.day, this.dayTime, {
+      category: 'equipo',
+      counterAccount: 'gastos_operativos',
+      detail: `Mantenimiento preventivo; integridad previa ${eq.integrity.toFixed(0)}%.`,
+    })
     this.equipment.maintain(eq)
     this.addLog('good', `Mantenimiento preventivo de ${eq.name} (integridad ${eq.integrity.toFixed(0)}%).`)
     this.toast(`Mantenimiento: ${eq.name}`, 'good')
@@ -2219,7 +2557,11 @@ export class Game {
       this.toast('Caja insuficiente para la reparación', 'bad')
       return false
     }
-    this.finance.spend(eq.repairCost, `Reparación: ${eq.name}`, this.day, this.dayTime)
+    this.finance.spend(eq.repairCost, `Reparación: ${eq.name}`, this.day, this.dayTime, {
+      category: 'equipo',
+      counterAccount: 'gastos_operativos',
+      detail: 'Reparación correctiva para devolver el equipo a servicio.',
+    })
     this.equipment.repair(eq)
     for (const task of [...this.tasks]) {
       if (task.type === 'reparar_equipo' && task.data.equipmentId === eq.id) this.cancelTask(task.id)
@@ -2245,7 +2587,11 @@ export class Game {
       this.toast('Caja insuficiente para reponer el equipo', 'bad')
       return false
     }
-    this.finance.spend(eq.replaceCost, `Reposición: ${eq.name}`, this.day, this.dayTime)
+    this.finance.spend(eq.replaceCost, `Reposición: ${eq.name}`, this.day, this.dayTime, {
+      category: 'equipo',
+      counterAccount: 'activos',
+      detail: 'Compra de una unidad nueva; queda como activo productivo.',
+    })
     this.equipment.replace(eq)
     for (const task of [...this.tasks]) {
       if (task.type === 'reparar_equipo' && task.data.equipmentId === eq.id) this.cancelTask(task.id)
@@ -2269,7 +2615,11 @@ export class Game {
       return false
     }
     const total = this.payrollTotal()
-    this.finance.spend(total, 'Pago de nómina', this.day, this.dayTime)
+    this.finance.spend(total, 'Pago de nómina', this.day, this.dayTime, {
+      category: 'nomina',
+      counterAccount: 'gastos_personal',
+      detail: `Salarios de ${this.workers.length} trabajadores por la quincena.`,
+    })
     for (const w of this.workers) w.morale = clamp(w.morale + 9, 0, 100)
     this.payrollDue = false
     this.nextPayrollDay += PAYROLL_INTERVAL
@@ -2296,7 +2646,11 @@ export class Game {
       this.toast('Caja insuficiente para la reunión', 'bad')
       return false
     }
-    this.finance.spend(MEETING_COST, 'Reunión motivacional', this.day, this.dayTime)
+    this.finance.spend(MEETING_COST, 'Reunión motivacional', this.day, this.dayTime, {
+      category: 'nomina',
+      counterAccount: 'gastos_personal',
+      detail: 'Tiempo de equipo dedicado a coordinar prioridades.',
+    })
     this.lastMeetingDay = this.day
     for (const w of this.workers) w.morale = clamp(w.morale + 8, 0, 100)
     this.addLog('good', 'Reunión motivacional: el equipo sube la moral y aclara prioridades.')
@@ -2324,7 +2678,11 @@ export class Game {
     }
     const target = [...this.workers].sort((a, b) => a.skill - b.skill)[0]
     if (!target) return false
-    this.finance.spend(140, 'Práctica breve', this.day, this.dayTime)
+    this.finance.spend(140, 'Práctica breve', this.day, this.dayTime, {
+      category: 'capacitacion',
+      counterAccount: 'gastos_personal',
+      detail: `Práctica de habilidad para ${target.name}.`,
+    })
     target.skill = clamp(target.skill + 0.05, 0, 1)
     this.lastSkillDrillDay = this.day
     this.stats.trainings++
@@ -2358,7 +2716,11 @@ export class Game {
       return false
     }
     this.inventory.consume('combustible', IRRIGATION_FUEL)
-    this.finance.spend(IRRIGATION_COST, 'Jornal de riego', this.day, this.dayTime)
+    this.finance.spend(IRRIGATION_COST, 'Jornal de riego', this.day, this.dayTime, {
+      category: 'tarea',
+      counterAccount: 'gastos_operativos',
+      detail: `Riego de ${z.name} con ${IRRIGATION_FUEL} L de combustible.`,
+    })
     this.equipment.use('bomba', 0.8)
     for (let y = z.y; y < z.y + z.h; y++) {
       for (let x = z.x; x < z.x + z.w; x++) {
@@ -2485,7 +2847,11 @@ export class Game {
       this.toast('Caja insuficiente para contratar', 'bad')
       return false
     }
-    this.finance.spend(candidate.hireCost, `Contratación: ${candidate.name}`, this.day, this.dayTime)
+    this.finance.spend(candidate.hireCost, `Contratación: ${candidate.name}`, this.day, this.dayTime, {
+      category: 'contratacion',
+      counterAccount: 'gastos_personal',
+      detail: `Vinculación de ${candidate.role} (${QUALIFICATION_INFO[candidate.qualification].label}).`,
+    })
     const p = this.map.nearestWalkable(24 + this.workers.length % 4, 21, false)
     const worker: Worker = {
       id: this.nextId++,
@@ -2511,6 +2877,8 @@ export class Game {
       gearToolId: null,
       heatStress: 0,
       rainFatigue: 0,
+      energy: 100,
+      hunger: 10,
     }
     this.workers.push(worker)
     this.candidates = this.candidates.filter((c) => c.key !== candidateKey)
@@ -2583,7 +2951,11 @@ export class Game {
       this.toast('Caja insuficiente para la capacitación', 'bad')
       return false
     }
-    this.finance.spend(cost, `Capacitación: ${info.label}`, this.day, this.dayTime)
+    this.finance.spend(cost, `Capacitación: ${info.label}`, this.day, this.dayTime, {
+      category: 'capacitacion',
+      counterAccount: 'gastos_personal',
+      detail: `${worker.name} estudia ${info.label} durante ${trainingDays(specialty)} día(s).`,
+    })
     if (worker.taskId !== null) this.cancelTask(worker.taskId)
     worker.learning = { specialty, endsDay: this.day + trainingDays(specialty), cost }
     worker.state = 'aprendiendo'
@@ -2641,7 +3013,11 @@ export class Game {
   private resolveMission(mission: Mission): void {
     if (mission.status !== 'activa') return
     mission.status = 'cumplida'
-    this.finance.income(mission.reward, `Misión cumplida: ${mission.title}`, this.day, this.dayTime)
+    this.finance.income(mission.reward, `Misión cumplida: ${mission.title}`, this.day, this.dayTime, {
+      category: 'mision',
+      counterAccount: 'ingresos_misiones',
+      detail: `Meta ${mission.metric}: ${mission.progress.toFixed(0)} / ${mission.target}.`,
+    })
     this.stats.missionsDone++
     this.stats.missionReward += mission.reward
     this.changeMorale(mission.moraleReward)
@@ -2661,7 +3037,11 @@ export class Game {
     for (const mission of this.missions) {
       if (mission.status !== 'activa' || this.day <= mission.deadlineDay) continue
       mission.status = 'fallida'
-      this.finance.spend(mission.penalty, `Misión fallida: ${mission.title}`, this.day, this.dayTime)
+      this.finance.spend(mission.penalty, `Misión fallida: ${mission.title}`, this.day, this.dayTime, {
+        category: 'mision',
+        counterAccount: 'perdidas',
+        detail: 'Penalidad por incumplir el compromiso con el comprador.',
+      })
       this.stats.missionsFailed++
       this.stats.missionPenalty += mission.penalty
       this.changeMorale(-mission.moralePenalty)
@@ -2727,7 +3107,11 @@ export class Game {
     const danger = this.dangers.find((d) => d.id === dangerId)
     if (!danger || danger.status !== 'activo') return
     danger.status = 'resuelto'
-    this.finance.income(danger.reward, `Amenaza resuelta: ${danger.title}`, this.day, this.dayTime)
+    this.finance.income(danger.reward, `Amenaza resuelta: ${danger.title}`, this.day, this.dayTime, {
+      category: 'amenaza',
+      counterAccount: 'otros_ingresos',
+      detail: 'Recompensa o evitación de pérdida por controlar la amenaza.',
+    })
     this.stats.dangersResolved++
     this.changeMorale(3)
     this.addLog('good', `${danger.title} resuelta. Recompensa ${formatMoney(danger.reward)}.`)
@@ -2746,7 +3130,11 @@ export class Game {
     for (const danger of this.dangers) {
       if (danger.status !== 'activo' || this.day <= danger.deadlineDay) continue
       danger.status = 'fallido'
-      this.finance.spend(danger.penalty, `Amenaza no contenida: ${danger.title}`, this.day, this.dayTime)
+      this.finance.spend(danger.penalty, `Amenaza no contenida: ${danger.title}`, this.day, this.dayTime, {
+        category: 'amenaza',
+        counterAccount: 'perdidas',
+        detail: 'Costo directo de la amenaza que no se pudo contener.',
+      })
       this.stats.dangersFailed++
       this.stats.incidents++
       this.changeMorale(-5)
@@ -2827,7 +3215,11 @@ export class Game {
       status: 'activo',
     }
     this.loans.push(loan)
-    this.finance.income(amount, `Préstamo ${info.label}`, this.day, this.dayTime)
+    this.finance.income(amount, `Préstamo ${info.label}`, this.day, this.dayTime, {
+      category: 'credito',
+      counterAccount: 'prestamos',
+      detail: `Principal ${formatMoney(amount)}; vence el día ${loan.dueDay}.`,
+    })
     this.stats.loansTaken++
     if (lender === 'vecinos') this.neighborRelation = clamp(this.neighborRelation + 1, 0, 100)
     this.addLog('warn', `Préstamo de ${info.label}: ${formatMoney(amount)} a ${(rate * 100).toFixed(1)}%, vence D${loan.dueDay}.`)
@@ -2850,7 +3242,11 @@ export class Game {
       this.toast('Caja insuficiente para saldar la deuda', 'bad')
       return false
     }
-    this.finance.spend(loan.balance, `Pago de deuda ${LENDER_INFO[loan.lender].label}`, this.day, this.dayTime)
+    this.finance.spend(loan.balance, `Pago de deuda ${LENDER_INFO[loan.lender].label}`, this.day, this.dayTime, {
+      category: 'deuda',
+      counterAccount: 'prestamos',
+      detail: `Se cancela el saldo de ${formatMoney(loan.balance)} con ${LENDER_INFO[loan.lender].label}.`,
+    })
     loan.status = 'pagado'
     this.stats.loansPaid++
     this.stats.loanInterest += loan.balance - loan.principal
@@ -2874,7 +3270,11 @@ export class Game {
       loan.status = 'vencido'
       const fee = Math.round(loan.balance * 0.1)
       loan.balance += fee
-      this.finance.spend(fee, `Recargo por deuda vencida ${LENDER_INFO[loan.lender].label}`, this.day, this.dayTime)
+      this.finance.spend(fee, `Recargo por deuda vencida ${LENDER_INFO[loan.lender].label}`, this.day, this.dayTime, {
+        category: 'deuda',
+        counterAccount: 'gastos_financieros',
+        detail: 'Interés moratorio por no pagar antes del vencimiento.',
+      })
       this.stats.loanInterest += fee
       this.stats.debtsLate++
       this.changeMorale(-3)
@@ -2979,19 +3379,31 @@ export class Game {
     }
     let detail = offer.detail
     if (offer.effect.kind === 'item') {
-      this.finance.spend(offer.price, `Comercio local: ${offer.title}`, this.day, this.dayTime)
+      this.finance.spend(offer.price, `Comercio local: ${offer.title}`, this.day, this.dayTime, {
+        category: 'comercio',
+        counterAccount: 'inventario',
+        detail: `${offer.qty} de ${ITEMS[offer.effect.item].name} ingresan al almacén.`,
+      })
       this.inventory.add(offer.effect.item, offer.qty, offer.price / Math.max(1, offer.qty), this.day, this.day + ITEMS[offer.effect.item].expiryDays)
       const savings = Math.max(0, offer.townPrice - offer.price)
       this.stats.tradeSavings += savings
       detail += ` Ahorro frente al pueblo: ${formatMoney(savings)}.`
     } else if (offer.effect.kind === 'tool') {
-      this.finance.spend(offer.price, `Herramienta local: ${offer.title}`, this.day, this.dayTime)
+      this.finance.spend(offer.price, `Herramienta local: ${offer.title}`, this.day, this.dayTime, {
+        category: 'comercio',
+        counterAccount: 'activos',
+        detail: `Herramienta de ${offer.effect.material} adquirida para el equipo.`,
+      })
       this.addTool(offer.effect.toolKind, offer.effect.material)
       const savings = Math.max(0, offer.townPrice - offer.price)
       this.stats.tradeSavings += savings
       detail += ` Ahorro frente al pueblo: ${formatMoney(savings)}.`
     } else if (offer.effect.kind === 'milkBonus') {
-      this.finance.income(offer.price, `Contrato lechero: ${offer.title}`, this.day, this.dayTime)
+      this.finance.income(offer.price, `Contrato lechero: ${offer.title}`, this.day, this.dayTime, {
+        category: 'comercio',
+        counterAccount: 'ingresos_operativos',
+        detail: `Contrato por ${offer.effect.days} día(s) con precio ×${offer.effect.multiplier}.`,
+      })
       this.milkBonusDays = Math.max(this.milkBonusDays, offer.effect.days)
       this.milkBonusMultiplier = offer.effect.multiplier
       detail += ` Precio de la leche ×${offer.effect.multiplier} por ${offer.effect.days} día(s).`
@@ -3003,7 +3415,11 @@ export class Game {
       }
       this.animals = this.animals.filter((a) => a.id !== cow.id)
       this.tasks = this.tasks.filter((t) => t.data.animalId !== cow.id)
-      this.finance.income(offer.price, `Venta de ${cow.name}`, this.day, this.dayTime)
+      this.finance.income(offer.price, `Venta de ${cow.name}`, this.day, this.dayTime, {
+        category: 'comercio',
+        counterAccount: 'otros_ingresos',
+        detail: `Venta de una vaca del rebaño; el animal sale de la finca.`,
+      })
       detail += ` Se vendió ${cow.name}.`
     }
     this.tradeOffers = this.tradeOffers.filter((o) => o.id !== offerId)
@@ -3027,7 +3443,11 @@ export class Game {
       this.toast('Caja insuficiente para apoyar al vecindario', 'bad')
       return false
     }
-    this.finance.spend(80, 'Apoyo a vecinos', this.day, this.dayTime)
+    this.finance.spend(80, 'Apoyo a vecinos', this.day, this.dayTime, {
+      category: 'relacion',
+      counterAccount: 'gastos_operativos',
+      detail: 'Donación comunitaria que mejora la relación y el comercio local.',
+    })
     this.neighborRelation = clamp(this.neighborRelation + 8, 0, 100)
     this.changeMorale(2)
     this.stats.relationDonations++
@@ -3045,7 +3465,11 @@ export class Game {
     const cash = this.rng.int(60, 140)
     const item = this.rng.pick(['concentrado', 'heno', 'medicamento', 'verdura', 'cuerda'] as ItemId[])
     if (this.rng.chance(0.45)) {
-      this.finance.income(cash, 'Regalo de vecinos', this.day, this.dayTime)
+      this.finance.income(cash, 'Regalo de vecinos', this.day, this.dayTime, {
+        category: 'relacion',
+        counterAccount: 'otros_ingresos',
+        detail: 'Aporte voluntario de la comunidad por la buena relación.',
+      })
       this.addLog('good', `Los vecinos te regalaron ${formatMoney(cash)} en efectivo.`)
       this.recordDecision('Regalo de los vecinos', 'La buena relación se convierte en dinero en caja.', cash, 1, 0, 'good')
     } else {
@@ -3101,7 +3525,11 @@ export class Game {
         return false
       }
     }
-    this.finance.spend(def.cost, `Obra: ${def.label}`, this.day, this.dayTime)
+    this.finance.spend(def.cost, `Obra: ${def.label}`, this.day, this.dayTime, {
+      category: 'obra',
+      counterAccount: 'activos',
+      detail: `Construcción de ${def.label}; se entrega en ${def.days} día(s) y queda como activo.`,
+    })
     for (const [item, qty] of Object.entries(def.materials)) {
       this.inventory.consume(item as ItemId, qty)
     }
@@ -3165,7 +3593,11 @@ export class Game {
       this.toast('Caja insuficiente para forjar la herramienta', 'bad')
       return false
     }
-    this.finance.spend(cost, `Forja: ${def.label}`, this.day, this.dayTime)
+    this.finance.spend(cost, `Forja: ${def.label}`, this.day, this.dayTime, {
+      category: 'forja',
+      counterAccount: 'activos',
+      detail: `Herramienta ${def.label} de ${material}.`,
+    })
     for (const [item, qty] of Object.entries(needs)) this.inventory.consume(item as ItemId, qty)
     const tool = this.addTool(kind, material)
     this.stats.toolsCrafted++
@@ -3251,7 +3683,11 @@ export class Game {
       this.toast('Caja insuficiente para la semilla', 'bad')
       return false
     }
-    this.finance.spend(def.seedCost, `Siembra: ${def.label}`, this.day, this.dayTime)
+    this.finance.spend(def.seedCost, `Siembra: ${def.label}`, this.day, this.dayTime, {
+      category: 'conuco',
+      counterAccount: 'gastos_operativos',
+      detail: `Semilla para la parcela ${plot.id}; cosecha estimada el día ${plot.readyDay}.`,
+    })
     plot.crop = crop
     plot.plantedDay = this.day
     plot.readyDay = this.day + CONUCO_GROWTH_DAYS
@@ -3411,7 +3847,11 @@ export class Game {
       this.toast('No hay dinero para la consulta', 'bad')
       return false
     }
-    this.finance.spend(RELATION_REVEAL_COST, 'Consejo de vecino', this.day, this.dayTime)
+    this.finance.spend(RELATION_REVEAL_COST, 'Consejo de vecino', this.day, this.dayTime, {
+      category: 'relacion',
+      counterAccount: 'gastos_operativos',
+      detail: `Pago por identificar una planta silvestre: ${PLANT_INFO[plant.kind].label}.`,
+    })
     this.lastRevealDay = this.day
     this.neighborRelation = clamp(this.neighborRelation + 2, 0, 100)
     plant.known = true
@@ -3527,6 +3967,13 @@ export class Game {
     if (this.stats.loansTaken > 0) notes.push(`Usaste ${this.stats.loansTaken} préstamo(s); intereses y recargos: ${formatMoney(this.stats.loanInterest)}.`)
     if (this.stats.tradesDone > 0) notes.push(`${this.stats.tradesDone} trueque(s) locales ahorraron ${formatMoney(this.stats.tradeSavings)} frente al pueblo.`)
     notes.push(`Relación vecinal final: ${this.neighborRelation.toFixed(0)}/100; regalos recibidos: ${this.stats.relationGifts}.`)
+    if (this.stats.exhaustions > 0) notes.push(`${this.stats.exhaustions} agotamiento(s): hubo que retirar personal a descansar en plena campaña.`)
+    if (this.stats.mealsServed > 0) {
+      const boughtShare = this.stats.mealsPaid / this.stats.mealsServed
+      notes.push(`Se sirvieron ${this.stats.mealsServed} ración(es); ${this.stats.mealsPaid} se compraron fuera (${Math.round(boughtShare * 100)}%).`)
+      if (boughtShare > 0.5) notes.push('La despensa no cubrió la alimentación del equipo: comprar verdura o pescado a tiempo habría reducido costos.')
+    }
+    if (this.stats.taskFailures > 0) notes.push(`${this.stats.taskFailures} tarea(s) fallaron y debieron repetirse: habilidad, energía y hambre afectaron el resultado.`)
 
     const report: GameReport = {
       victory,

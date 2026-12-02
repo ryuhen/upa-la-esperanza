@@ -876,6 +876,14 @@ input:focus-visible {
   margin-top: 7px;
 }
 
+.pick-label {
+  align-self: center;
+  color: var(--muted-2);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .task-progress {
   display: flex;
   align-items: center;
@@ -1300,6 +1308,106 @@ input:focus-visible {
   flex: 0 0 auto;
   color: var(--muted-2);
   font-size: 9.5px;
+}
+
+.ledger-entry {
+  padding: 8px 9px;
+  margin-bottom: 7px;
+  background: rgba(0, 0, 0, 0.16);
+  border: 1px solid rgba(243, 234, 211, 0.07);
+  border-radius: var(--radius-sm);
+}
+
+.ledger-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--cream);
+  font-size: 11px;
+}
+
+.ledger-top span {
+  flex: 0 0 auto;
+  color: var(--muted-2);
+  font-size: 9px;
+}
+
+.ledger-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.ledger-cash {
+  color: var(--muted-2);
+  font-size: 9px;
+}
+
+.ledger-cash.ok {
+  color: var(--green);
+}
+
+.ledger-cash.warn {
+  color: #eaa08f;
+}
+
+.ledger-lines {
+  display: grid;
+  gap: 2px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(243, 234, 211, 0.09);
+}
+
+.ledger-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--cream-dim);
+  font-size: 9.8px;
+}
+
+.ledger-line b {
+  color: var(--accent-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-table-wrap {
+  overflow-x: auto;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+}
+
+.ledger-table th,
+.ledger-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(243, 234, 211, 0.07);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ledger-table th {
+  color: var(--muted-2);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ledger-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-table td.neg {
+  color: #eaa08f;
 }
 
 /* ------------------------------------------------------------------ */

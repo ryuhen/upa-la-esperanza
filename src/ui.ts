@@ -24,7 +24,7 @@ import {
 import { formatClock, formatMoney, formatNumber } from './core'
 import type { Game, GameReport } from './game'
 import type { Renderer } from './render'
-import { WEATHER_ICON, WEATHER_LABEL } from './systems'
+import { ACCOUNT_LABELS, LEDGER_CATEGORY_LABELS, WEATHER_ICON, WEATHER_LABEL } from './systems'
 import type {
   CropKind,
   DecisionRecord,
@@ -52,6 +52,7 @@ type TabId =
   | 'equipos'
   | 'comercio'
   | 'nomina'
+  | 'libros'
   | 'registro'
 
 const PRIORITY_LABEL = ['Alta', 'Normal', 'Baja'] as const
@@ -60,6 +61,7 @@ const WORKER_STATE: Record<Worker['state'], string> = {
   caminando: 'En camino',
   trabajando: 'Trabajando',
   aprendiendo: 'Aprendiendo',
+  descansando: 'Descansando',
 }
 
 const TRAINABLE_SPECIALTIES: Specialty[] = (Object.keys(QUALIFICATION_INFO) as Qualification[]).filter(
@@ -334,6 +336,20 @@ export class HUD {
         break
       case 'assign-task':
         if (Number.isFinite(id)) this.game.assignTask(id)
+        break
+      case 'assign-worker': {
+        const workerId = Number(el.dataset.worker)
+        if (Number.isFinite(id) && Number.isFinite(workerId)) this.game.assignTaskToWorker(id, workerId)
+        break
+      }
+      case 'feed-worker':
+        if (Number.isFinite(id)) this.game.feedWorker(id)
+        break
+      case 'feed-crew':
+        this.game.feedCrew()
+        break
+      case 'rest-worker':
+        if (Number.isFinite(id)) this.game.restWorker(id)
         break
       case 'hire': {
         const key = el.dataset.candidate
@@ -711,6 +727,9 @@ export class HUD {
       case 'nomina':
         html = this.panelNomina()
         break
+      case 'libros':
+        html = this.panelLibros()
+        break
       case 'registro':
         html = this.panelRegistro()
         break
@@ -906,6 +925,14 @@ export class HUD {
     if (g.pendingTasks >= 8) out.push(`<div class="alert warn"><span class="alert-icon">📋</span><span>Cola de trabajo alta (${g.pendingTasks} tareas): prioriza lo urgente y libera personal.</span></div>`)
     const feed = g.inventory.total('concentrado') + g.inventory.total('heno')
     if (feed < 60) out.push('<div class="alert warn"><span class="alert-icon">🌾</span><span>Reserva de alimento baja: compra concentrado o heno antes del próximo cierre.</span></div>')
+    const pantry = g.inventory.total('verdura') + g.inventory.total('pescado')
+    if (pantry < 4) out.push(`<div class="alert warn"><span class="alert-icon">🥬</span><span>Despensa del personal baja (${pantry.toFixed(0)} ración/es): compra verdura o pescado, o cada comida costará ${money(9)}.</span></div>`)
+    const exhausted = g.workers.filter((w) => w.energy <= 14 || w.state === 'descansando')
+    if (exhausted.length) out.push(`<div class="alert warn"><span class="alert-icon">😴</span><span>${exhausted.length} trabajador(es) agotado(s) o descansando: ${exhausted.slice(0, 3).map((w) => esc(w.name)).join(', ')}.</span></div>`)
+    const starving = g.workers.filter((w) => w.hunger >= 88)
+    if (starving.length) out.push(`<div class="alert"><span class="alert-icon">🍲</span><span>${starving.length} trabajador(es) con hambre extrema: no rendirán hasta comer. Usa Comer en Personal.</span></div>`)
+    const scarce = (['medicamento', 'vacuna', 'combustible', 'herbicida'] as ItemId[]).filter((item) => g.inventory.total(item) < 1)
+    if (scarce.length) out.push(`<div class="alert warn"><span class="alert-icon">📦</span><span>Insumos agotados: ${scarce.map((item) => esc(ITEMS[item].name)).join(', ')}. Revisa la pestaña Insumos.</span></div>`)
     if (g.snakeRisk > 0.2) out.push(`<div class="alert warn"><span class="alert-icon">🐍</span><span>Riesgo de serpientes ${pct(g.snakeRisk)}%: desmaleza o investiga las matas densas.</span></div>`)
     for (const danger of g.activeDangers()) {
       out.push(`<div class="alert"><span class="alert-icon">⚠</span><span>${esc(danger.title)} vence el D${danger.deadlineDay}: necesitas ${esc(qualificationLabel(danger.required))}.</span></div>`)
@@ -1016,6 +1043,14 @@ export class HUD {
         const need = g.taskRequirement(task)
         const tool = g.taskTool(task)
         const ready = g.workers.filter((w) => g.canWorkerDo(w, task)).length
+        const chance = worker ? Math.round(g.taskSuccessChance(worker, task) * 100) : null
+        const eligible = unassigned
+          ? g.workers
+              .filter((w) => g.canWorkerDo(w, task))
+              .map((w) => ({ worker: w, chance: Math.round(g.taskSuccessChance(w, task) * 100) }))
+              .sort((a, b) => b.chance - a.chance)
+              .slice(0, 3)
+          : []
         const gearMissing = worker ? g.weatherGearMissing(worker) : null
         const dueText = task.dueDay ? `Vence D${task.dueDay}${task.dueDay <= g.day ? ' · urgente' : ''}` : 'Sin plazo'
         return `
@@ -1033,7 +1068,8 @@ export class HUD {
             <div class="task-reqs">
               <span class="req-chip ${need && !g.hasQualification(need) ? 'warn' : ''}">Cualificación: ${esc(qualificationLabel(need))}</span>
               <span class="req-chip ${tool ? '' : 'muted'}">Herramienta: ${esc(toolKindLabel(tool))}</span>
-              <span class="req-chip ${ready > 0 ? 'ok' : 'warn'}">${ready} libre(s) apto(s)</span>
+              <span class="req-chip ${unassigned ? (ready > 0 ? 'ok' : 'warn') : 'ok'}">${unassigned ? `${ready} libre(s) apto(s)` : 'Asignada'}</span>
+              ${chance !== null ? `<span class="req-chip ${chance >= 70 ? 'ok' : chance >= 45 ? '' : 'warn'}">Éxito estimado ${chance}%</span>` : ''}
               ${gearMissing ? `<span class="req-chip warn">Falta ${esc(gearMissing)}</span>` : ''}
             </div>
             <div class="task-progress">
@@ -1041,7 +1077,14 @@ export class HUD {
               <b>${Math.round(progress)}%</b>
             </div>
             <div class="task-actions">
-              ${unassigned ? `<button class="btn small good" data-action="assign-task" data-id="${task.id}" ${ready === 0 ? 'disabled title="No hay personal apto; revisa cualificación y herramientas"' : ''}>Asignar libre</button>` : ''}
+              ${unassigned ? `<button class="btn small good" data-action="assign-task" data-id="${task.id}" ${ready === 0 ? 'disabled title="No hay personal apto; revisa cualificación, energía y herramientas"' : ''}>Asignar mejor</button>` : ''}
+              ${eligible.length ? '<span class="pick-label">Elige:</span>' : ''}
+              ${eligible
+                .map(
+                  ({ worker: candidate, chance: c }) =>
+                    `<button class="btn small ghost" data-action="assign-worker" data-id="${task.id}" data-worker="${candidate.id}" title="${esc(`${candidate.name} · habilidad ${(candidate.skill * 100).toFixed(0)}% · éxito ${c}%`)}">${esc(candidate.name.split(' ')[0])} · ${c}%</button>`,
+                )
+                .join('')}
               <button class="btn small ghost" data-action="cycle-priority" data-id="${task.id}" title="Cambiar prioridad">Prio: ${PRIORITY_LABEL[task.priority]}</button>
               <button class="btn small ghost" data-action="focus-task" data-id="${task.id}">Ubicar</button>
             </div>
@@ -1148,6 +1191,9 @@ export class HUD {
         const tool = g.toolForWorker(w)
         const gear = g.gearForWorker(w)
         const missing = g.weatherGearMissing(w)
+        const readiness = g.workerReadiness(w)
+        const energy = clamp01(w.energy / 100)
+        const hunger = clamp01(w.hunger / 100)
         const learning = w.learning
         const days = learning ? trainingDays(learning.specialty) : 0
         const progress = learning ? clamp01((g.day - (learning.endsDay - days)) / Math.max(1, days)) : 0
@@ -1175,6 +1221,13 @@ export class HUD {
                 <span>${w.morale.toFixed(0)}</span>
               </div>
               <div class="stress-grid">
+                <span>Energía ${pct(energy)}%</span>
+                <div class="meter thin ${meterClass(energy)}"><span style="width:${pct(energy)}%"></span></div>
+                <span>Hambre ${pct(hunger)}%</span>
+                <div class="meter thin ${meterClass(hunger, true)}"><span style="width:${pct(hunger)}%"></span></div>
+              </div>
+              ${readiness ? `<div class="alert warn" style="padding:5px 7px;margin-top:5px"><span class="alert-icon">⚠</span><span>${esc(readiness.charAt(0).toUpperCase() + readiness.slice(1))}.</span></div>` : ''}
+              <div class="stress-grid">
                 <span>Calor ${pct(w.heatStress / 100)}%</span>
                 <div class="meter thin ${meterClass(w.heatStress / 100, true)}"><span style="width:${pct(w.heatStress / 100)}%"></span></div>
                 <span>Lluvia ${pct(w.rainFatigue / 100)}%</span>
@@ -1184,6 +1237,8 @@ export class HUD {
               ${learning ? `<div class="learning-note">Estudiando ${esc(QUALIFICATION_INFO[learning.specialty].label)} hasta D${learning.endsDay} · ${pct(progress)}%<div class="meter thin blue" style="margin-top:3px"><span style="width:${pct(progress)}%"></span></div></div>` : ''}
               <div class="worker-note">${esc(w.note)}</div>
               <div class="btn-row" style="margin-top:6px">
+                <button class="btn small good" data-action="feed-worker" data-id="${w.id}" title="Consume 1 verdura o 1 pescado; si no hay, cuesta ${money(9)}">Comer</button>
+                <button class="btn small ghost" data-action="rest-worker" data-id="${w.id}" ${!learning && w.state !== 'descansando' ? '' : 'disabled'}>${w.state === 'descansando' ? 'Descansando' : 'Descansar'}</button>
                 <button class="btn small danger" data-action="dismiss-worker" data-id="${w.id}" ${canDismiss ? '' : 'disabled title="Debe quedar al menos un trabajador"'}>Dar de baja</button>
                 ${w.qualification === 'peon' && !learning ? trainingButtons : ''}
               </div>
@@ -1207,8 +1262,21 @@ export class HUD {
       })
       .join('')
 
+    const avgEnergy = g.workers.length ? g.workers.reduce((s, w) => s + w.energy, 0) / g.workers.length : 0
+    const avgHunger = g.workers.length ? g.workers.reduce((s, w) => s + w.hunger, 0) / g.workers.length : 0
+    const hungryCrew = g.workers.filter((w) => w.hunger >= 65).length
+    const exhaustedCrew = g.workers.filter((w) => w.energy <= 14 || w.state === 'descansando').length
+
     return `
       ${this.head('Personal y cualificación', `${g.workers.length} en nómina · ${g.candidates.length} candidato(s) disponibles`, `${g.stats.hires} contratación(es)`)}
+      <section class="card tight" style="margin-bottom:10px">
+        <div class="card-title">Energía y alimentación <span class="mini">${hungryCrew} con hambre · ${exhaustedCrew} agotado(s)</span></div>
+        <div class="progress-row"><span>Energía media</span><strong>${avgEnergy.toFixed(0)}%</strong></div>
+        <div class="progress-row"><span>Hambre media</span><strong>${avgHunger.toFixed(0)}%</strong></div>
+        <div class="progress-row"><span>Raciones servidas</span><strong>${g.stats.mealsServed} (${g.stats.mealsPaid} compradas)</strong></div>
+        <button class="btn small good" data-action="feed-crew" ${g.workers.some((w) => w.hunger >= 65) ? '' : 'disabled'}>Dar de comer a quien lo necesite</button>
+        <p class="tiny muted" style="margin:7px 0 0">Cada ración usa 1 verdura o 1 pescado del almacén; si no hay, se compra por ${money(9)}. El agotamiento obliga a descansar y el hambre extrema impide trabajar.</p>
+      </section>
       <div class="alert ${g.workers.some((w) => g.weatherGearMissing(w)) ? '' : 'good'}" style="margin-bottom:10px">
         <span class="alert-icon">${g.workers.some((w) => g.weatherGearMissing(w)) ? '⚠' : '✓'}</span>
         <span>${g.workers.some((w) => g.weatherGearMissing(w)) ? 'Hay personal sin protección adecuada para el clima actual. Forja sombreros, botas o capas en Equipos.' : 'El equipo cuenta con la protección necesaria para el clima actual.'}</span>
@@ -1702,6 +1770,74 @@ export class HUD {
     `
   }
 
+  private panelLibros(): string {
+    const g = this.game
+    const entries = [...g.finance.entries].slice(-40).reverse()
+    const balances = g.finance.accountBalances()
+    const totalDebit = g.finance.totalDebits()
+    const totalCredit = g.finance.totalCredits()
+    const balanced = Math.abs(totalDebit - totalCredit) < 0.01
+
+    const journal = entries
+      .map((entry) => {
+        const lines = entry.lines
+          .map(
+            (line) =>
+              `<div class="ledger-line"><span>${line.debit > 0 ? 'Debe' : 'Haber'} · ${esc(ACCOUNT_LABELS[line.account])}</span><b>${money(line.debit > 0 ? line.debit : line.credit)}</b></div>`,
+          )
+          .join('')
+        return `<article class="ledger-entry">
+          <div class="ledger-top"><strong>#${entry.id} · ${esc(entry.concept)}</strong><span>D${entry.day} ${formatClock(entry.time)}</span></div>
+          <div class="ledger-meta">
+            <span class="req-chip">${esc(LEDGER_CATEGORY_LABELS[entry.category])}</span>
+            ${entry.amount !== 0 ? `<span class="ledger-cash ${entry.amount > 0 ? 'ok' : 'warn'}">Caja ${entry.amount > 0 ? '+' : ''}${money(entry.amount)}</span>` : '<span class="ledger-cash">Sin efecto en caja</span>'}
+          </div>
+          ${entry.detail ? `<p class="tiny muted" style="margin:4px 0">${esc(entry.detail)}</p>` : ''}
+          <div class="ledger-lines">${lines}</div>
+        </article>`
+      })
+      .join('')
+
+    const mayorRows = balances
+      .map(
+        (b) =>
+          `<tr><td>${esc(ACCOUNT_LABELS[b.account])}</td><td class="num">${money(b.debit)}</td><td class="num">${money(b.credit)}</td><td class="num ${b.balance < 0 ? 'neg' : ''}">${money(b.balance)}</td></tr>`,
+      )
+      .join('')
+
+    return `
+      ${this.head('Libros contables', 'Partida doble: cada hecho económico deja cargo y abono', `${g.finance.entries.length} asientos`, balanced ? '' : 'danger')}
+      <div class="alert ${balanced ? 'good' : ''}" style="margin-bottom:10px">
+        <span class="alert-icon">${balanced ? '✓' : '⚠'}</span>
+        <span>${balanced ? 'Los libros cuadran: el total de cargos es igual al total de abonos.' : 'Los libros no cuadran: revisa los asientos antes de continuar.'}</span>
+      </div>
+      <section class="card tight">
+        <div class="card-title">Balance de comprobación <span class="mini">${balanced ? 'cuadrado' : 'descuadrado'}</span></div>
+        <div class="progress-row"><span>Total cargos (débitos)</span><strong>${money(totalDebit)}</strong></div>
+        <div class="progress-row"><span>Total abonos (créditos)</span><strong>${money(totalCredit)}</strong></div>
+        <div class="progress-row"><span>Diferencia</span><strong style="color:${balanced ? 'var(--green)' : 'var(--red)'}">${money(totalDebit - totalCredit)}</strong></div>
+        <div class="progress-row"><span>Caja actual</span><strong>${money(g.finance.cash)}</strong></div>
+        <div class="progress-row"><span>Valor del inventario</span><strong>${money(g.inventory.value())}</strong></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Libro diario <span class="mini">últimos 40 asientos, más reciente primero</span></div>
+        ${journal || '<div class="empty">Todavía no hay asientos registrados.</div>'}
+      </section>
+
+      <section class="card">
+        <div class="card-title">Libro mayor <span class="mini">sumas y saldos por cuenta</span></div>
+        <div class="ledger-table-wrap">
+          <table class="ledger-table">
+            <thead><tr><th>Cuenta</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>
+            <tbody>${mayorRows || '<tr><td colspan="4">Sin cuentas con movimiento.</td></tr>'}</tbody>
+          </table>
+        </div>
+        <p class="tiny muted" style="margin:7px 0 0">En las cuentas de resultado el saldo se muestra como haber − debe; en caja, inventario, activos y deudas, como debe − haber.</p>
+      </section>
+    `
+  }
+
   /* ------------------------------------------------------------------ */
   /* Toasts                                                              */
   /* ------------------------------------------------------------------ */
@@ -1921,6 +2057,10 @@ export class HUD {
               ${stat('Relación vecinal', `${report.stats.relation.toFixed(0)} / 100`)}
               ${stat('Plantas identificadas', String(report.stats.plantsIdentified))}
               ${stat('Incidentes sin protección', String(report.stats.ppeIncidents))}
+              ${stat('Raciones servidas', String(report.stats.mealsServed))}
+              ${stat('Comidas compradas', String(report.stats.mealsPaid))}
+              ${stat('Agotamientos', String(report.stats.exhaustions))}
+              ${stat('Tareas fallidas', String(report.stats.taskFailures))}
             </div>
             <p class="tiny muted">Estos indicadores son informativos: no modifican la fórmula de puntaje ni los umbrales A/B/C/D.</p>
           </div>

@@ -52,6 +52,29 @@ export const TRAINING_SALARY_INCREASE = 0.12
 /** Sin ordeñador cualificado la leche cae a esta fracción. */
 export const MILK_WITHOUT_MILKER = 0.5
 
+/**
+ * Energía y alimentación del personal.
+ * El día simulado dura 60 s: un trabajador activo gasta energía y acumula hambre;
+ * al agotarse debe descansar y con hambre alta deja de rendir o se niega a trabajar.
+ */
+export const WORK_ENERGY_DRAIN = 0.78
+export const MOVE_ENERGY_DRAIN = 0.1
+export const IDLE_ENERGY_RECOVERY = 0.25
+export const REST_ENERGY_RECOVERY = 0.9
+export const WORK_HUNGER_GAIN = 0.35
+export const IDLE_HUNGER_GAIN = 0.12
+export const MEAL_HUNGER_REDUCTION = 42
+export const MEAL_COST = 9
+export const HUNGRY_THRESHOLD = 65
+export const STARVING_THRESHOLD = 88
+export const EXHAUSTED_ENERGY = 14
+export const REST_UNTIL_ENERGY = 92
+
+/** Probabilidad base de éxito de una tarea, modulada por la habilidad del trabajador. */
+export const TASK_SUCCESS_MIN = 0.12
+export const TASK_SUCCESS_MAX = 0.98
+export const TASK_FAIL_PROGRESS = 0.32
+
 /** Amenazas con plazo: cazadores y vigilantes se contratan solo cuando aparecen. */
 export const TIGER_DAYS = 3
 export const TIGER_REWARD = 260

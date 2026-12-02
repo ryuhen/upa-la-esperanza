@@ -10,8 +10,11 @@ import {
 import { clamp, currentHour, RNG } from './core'
 import type { FarmMap } from './map'
 import type {
+  AccountId,
   Equipment,
   FinanceEntry,
+  LedgerCategory,
+  LedgerLine,
   Lot,
   WeatherKind,
 } from './types'
@@ -202,8 +205,70 @@ export class Inventory {
 }
 
 /* ------------------------------------------------------------------ */
-/* Finanzas                                                            */
+/* Finanzas y libros contables                                         */
 /* ------------------------------------------------------------------ */
+
+export const ACCOUNT_LABELS: Record<AccountId, string> = {
+  caja: 'Caja',
+  inventario: 'Inventario de insumos',
+  activos: 'Activos productivos',
+  ingresos_operativos: 'Ingresos operativos',
+  ingresos_misiones: 'Ingresos por misiones',
+  otros_ingresos: 'Otros ingresos',
+  gastos_operativos: 'Gastos operativos',
+  gastos_personal: 'Gastos de personal',
+  gastos_financieros: 'Gastos financieros',
+  perdidas: 'Pérdidas y mermas',
+  prestamos: 'Préstamos por pagar',
+  cuentas_por_pagar: 'Cuentas por pagar',
+  patrimonio: 'Patrimonio',
+}
+
+export const LEDGER_CATEGORY_LABELS: Record<LedgerCategory, string> = {
+  compra: 'Compra de insumos',
+  venta: 'Venta',
+  tarea: 'Tarea operativa',
+  mision: 'Misión',
+  amenaza: 'Amenaza',
+  evento: 'Evento resuelto',
+  nomina: 'Nómina',
+  equipo: 'Equipos',
+  capacitacion: 'Capacitación',
+  contratacion: 'Contratación',
+  credito: 'Crédito',
+  deuda: 'Deuda',
+  obra: 'Obra',
+  forja: 'Forja',
+  conuco: 'Conuco',
+  comercio: 'Comercio',
+  relacion: 'Relación vecinal',
+  merma: 'Merma',
+  otro: 'Otro',
+}
+
+/** Cuentas que se cierran contra resultados y no representan caja. */
+const RESULT_ACCOUNTS: AccountId[] = [
+  'ingresos_operativos',
+  'ingresos_misiones',
+  'otros_ingresos',
+  'gastos_operativos',
+  'gastos_personal',
+  'gastos_financieros',
+  'perdidas',
+]
+
+export interface LedgerOptions {
+  category?: LedgerCategory
+  counterAccount?: AccountId
+  detail?: string
+}
+
+export interface AccountBalance {
+  account: AccountId
+  debit: number
+  credit: number
+  balance: number
+}
 
 export class Finance {
   cash: number
@@ -212,6 +277,7 @@ export class Finance {
   totalIncome = 0
   totalExpense = 0
   entries: FinanceEntry[] = []
+  private nextEntryId = 1
 
   constructor(startCash: number) {
     this.cash = startCash
@@ -221,28 +287,133 @@ export class Finance {
     return this.cash >= amount
   }
 
-  income(amount: number, concept: string, day: number, time: number): void {
+  /** Registra un ingreso: entra dinero a caja y se abona la cuenta de resultado. */
+  income(amount: number, concept: string, day: number, time: number, opts: LedgerOptions = {}): void {
     this.cash += amount
     this.incomeToday += amount
     this.totalIncome += amount
-    this.push(day, time, concept, amount, 'income')
+    this.push({
+      day,
+      time,
+      concept,
+      detail: opts.detail ?? '',
+      amount,
+      kind: 'income',
+      category: opts.category ?? 'venta',
+      lines: [
+        { account: 'caja', debit: amount, credit: 0 },
+        { account: opts.counterAccount ?? 'ingresos_operativos', debit: 0, credit: amount },
+      ],
+    })
   }
 
-  spend(amount: number, concept: string, day: number, time: number): void {
+  /** Registra un gasto: sale dinero de caja y se carga la cuenta correspondiente. */
+  spend(amount: number, concept: string, day: number, time: number, opts: LedgerOptions = {}): void {
     this.cash -= amount
     this.expenseToday += amount
     this.totalExpense += amount
-    this.push(day, time, concept, -amount, 'expense')
+    this.push({
+      day,
+      time,
+      concept,
+      detail: opts.detail ?? '',
+      amount: -amount,
+      kind: 'expense',
+      category: opts.category ?? 'otro',
+      lines: [
+        { account: opts.counterAccount ?? 'gastos_operativos', debit: amount, credit: 0 },
+        { account: 'caja', debit: 0, credit: amount },
+      ],
+    })
   }
 
-  private push(day: number, time: number, concept: string, amount: number, kind: 'income' | 'expense'): void {
-    this.entries.push({ day, time, concept, amount, kind })
-    if (this.entries.length > 250) this.entries.splice(0, this.entries.length - 250)
+  /**
+   * Asiento sin movimiento de caja: una pérdida de inventario, un animal robado
+   * o cualquier hecho económico que debe quedar en los libros.
+   */
+  loss(amount: number, concept: string, day: number, time: number, opts: LedgerOptions = {}): void {
+    if (amount <= 0) return
+    this.push({
+      day,
+      time,
+      concept,
+      detail: opts.detail ?? '',
+      amount: 0,
+      kind: 'neutral',
+      category: opts.category ?? 'merma',
+      lines: [
+        { account: opts.counterAccount ?? 'perdidas', debit: amount, credit: 0 },
+        { account: 'inventario', debit: 0, credit: amount },
+      ],
+    })
+  }
+
+  /** Asiento manual de doble partida, útil para ajustes educativos. */
+  journal(
+    concept: string,
+    day: number,
+    time: number,
+    lines: LedgerLine[],
+    opts: Omit<LedgerOptions, 'counterAccount'> & { amount?: number; kind?: FinanceEntry['kind'] } = {},
+  ): void {
+    const safe = lines.filter((l) => l.debit > 0 || l.credit > 0)
+    if (!safe.length) return
+    this.push({
+      day,
+      time,
+      concept,
+      detail: opts.detail ?? '',
+      amount: opts.amount ?? 0,
+      kind: opts.kind ?? 'neutral',
+      category: opts.category ?? 'otro',
+      lines: safe,
+    })
+  }
+
+  private push(entry: Omit<FinanceEntry, 'id'>): void {
+    this.entries.push({ ...entry, id: this.nextEntryId++ })
+    if (this.entries.length > 400) this.entries.splice(0, this.entries.length - 400)
   }
 
   resetDaily(): void {
     this.incomeToday = 0
     this.expenseToday = 0
+  }
+
+  /** Sumas por cuenta para el libro mayor y el balance de comprobación. */
+  accountBalances(): AccountBalance[] {
+    const map = new Map<AccountId, { debit: number; credit: number }>()
+    for (const entry of this.entries) {
+      for (const line of entry.lines) {
+        const acc = map.get(line.account) ?? { debit: 0, credit: 0 }
+        acc.debit += line.debit
+        acc.credit += line.credit
+        map.set(line.account, acc)
+      }
+    }
+    return [...map.entries()]
+      .map(([account, v]) => {
+        const result = RESULT_ACCOUNTS.includes(account)
+        return {
+          account,
+          debit: v.debit,
+          credit: v.credit,
+          balance: result ? v.credit - v.debit : v.debit - v.credit,
+        }
+      })
+      .sort((a, b) => a.account.localeCompare(b.account))
+  }
+
+  totalDebits(): number {
+    let t = 0
+    for (const entry of this.entries) for (const line of entry.lines) t += line.debit
+    return t
+  }
+
+  totalCredits(): number {
+    let t = 0
+    for (const entry of this.entries) for (const line of entry.lines) t += line.credit
+    return t
   }
 }
 

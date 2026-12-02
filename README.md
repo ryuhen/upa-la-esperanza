@@ -67,20 +67,21 @@ La pestaña de ayuda (botón **?**) pausa la partida y muestra las reglas. Al ce
 
 ## 3. Interfaz
 
-La barra superior muestra día, hora, estación, clima, caja, moral promedio, relación vecinal, indicadores ambientales (maleza y riesgo de serpientes) y estado de la nómina. El panel lateral tiene once pestañas y admite desplazamiento horizontal:
+La barra superior muestra día, hora, estación, clima, caja, moral promedio, relación vecinal, indicadores ambientales (maleza y riesgo de serpientes) y estado de la nómina. El panel lateral tiene doce pestañas y admite desplazamiento horizontal:
 
 | Pestaña | Para qué sirve |
 |---|---|
 | **Resumen** | KPIs, progreso, objetivos, alertas ambientales, misiones y últimas decisiones con su impacto. Es el tablero de control. |
 | **Potreros** | Estado de pasto, humedad, maleza, lodo y sombra por zona. Permite irrigar y rotar el rebaño. |
-| **Tareas** | Cola de trabajo con prioridad, requisito de cualificación, herramienta, vencimiento, responsable y avance. Permite asignar y activar la asignación automática. |
+| **Tareas** | Cola de trabajo con prioridad, requisito de cualificación, herramienta, vencimiento, responsable, avance y **éxito estimado**. Permite asignar la mejor opción o elegir un trabajador concreto para cada tarea. |
 | **Misiones** | Compromisos y amenazas con plazo, barra de progreso, recompensa y penalidad. Las amenazas exigen un especialista concreto. |
-| **Personal** | Cualificación, moral, estrés por calor/lluvia, herramienta y protección de cada trabajador. Permite contratar, capacitar y dar de baja. |
+| **Personal** | Cualificación, moral, estrés por calor/lluvia, **energía, hambre**, herramienta y protección de cada trabajador. Permite contratar, capacitar, dar de baja, **alimentar y enviar a descansar**. |
 | **Insumos** | Inventario por lotes, vencimientos (FEFO) y compra de alimentos, medicinas, materiales, combustible y fibra. |
 | **Campo** | Conuco, dieta del personal y plantas silvestres. Permite sembrar, cambiar la dieta, investigar plantas y pedir consejo a los vecinos. |
 | **Equipos** | Integridad de la maquinaria, herramientas con durabilidad, forja, obras y equipación por trabajador. |
 | **Comercio** | Préstamos bancarios y vecinales, ofertas de trueque, relación con la comunidad y apoyo a los vecinos. |
 | **Nómina** | Sueldos, moral, pago de la nómina pendiente, reunión motivacional y práctica breve. |
+| **Libros** | Contabilidad por partida doble: libro diario con cargo y abono de cada hecho económico, libro mayor con sumas y saldos, y balance de comprobación. |
 | **Registro** | Bitácora cronológica, decisiones recientes y movimientos financieros. |
 
 Cada decisión relevante muestra un aviso temporal con su efecto concreto sobre **caja, moral y riesgo**. El Registro conserva esas decisiones para el análisis posterior. Al seleccionar un tile aparece una tarjeta con su descripción, tareas pendientes y acciones contextuales.
@@ -111,18 +112,37 @@ Hay plantas silvestres cuyo uso no es evidente: fibra para cuerdas, hierbas medi
 Las tareas surgen del estado de la finca y de eventos: reparar cercas, fumigar, atender animales, desatascar el tractor, drenar lodazales, cosechar, combatir incendios, cazar un tigre, patrullar o retirar una serpiente. Cada tarea tiene prioridad, zona, costo eventual y avance.
 
 - **Capacidad limitada:** solo **3 tareas** pueden ejecutarse al mismo tiempo y la finca admite hasta **8 trabajadores**. Un trabajador no puede hacer dos tareas a la vez.
-- **Asignación manual:** el estudiante decide quién hace qué. Si nadie cumple los requisitos, la interfaz lo indica.
+- **Asignación manual:** el estudiante decide quién hace qué. La interfaz muestra el **éxito estimado** de cada candidato y permite asignar a un trabajador concreto; si nadie cumple los requisitos, lo indica.
 - **Asignación automática:** los trabajadores libres toman la tarea de mayor prioridad. Es cómoda, pero puede no coincidir con la estrategia del equipo.
 - **Cualificación:** atender animales exige veterinario; fumigar, exterminador; drenar, desatascar o reparar equipos, operador; cazar o patrullar, cazador o vigilante. El investigador de plantas depende de la especie.
 - **Herramientas:** machete para desmalezar y cosechar; pala para drenar e incendios; martillo para cercas y equipos; fumigador para plagas. La durabilidad depende del material: madera, hierro o acero.
 - **Formación:** solo los peones pueden especializarse en ordeño, operación, veterinaria o exterminio. Mientras estudian no hacen otras tareas; al graduarse suben habilidad y salario. Los especialistas estacionales se contratan y se pueden dar de baja para dejar de pagar su nómina.
 - La destreza, la moral y el cansancio afectan la velocidad de ejecución.
 
+### Energía, hambre y descanso
+
+Cada trabajador tiene **energía** y **hambre** de 0 a 100. Trabajar y caminar gastan energía y aumentan el hambre; esperar recupera energía lentamente. El estado físico se ve en la pestaña Personal.
+
+- **Agotamiento:** al llegar a cero de energía, el peón **obliga a descansar**: suelta la tarea (queda libre para otro) y se retira hasta recuperarse. También se puede enviar a descansar manualmente desde Personal.
+- **Hambre:** una ración consume **1 verdura o 1 pescado** de la despensa. Si no hay, la comida se compra por **$9** y se registra como gasto de personal. El hambre alta reduce la velocidad y el éxito; el hambre extrema **impide trabajar** hasta que el peón coma.
+- **Comer:** los botones **Comer** (por trabajador) y **Dar de comer a quien lo necesite** (toda la tripulación) sirven las raciones. El Resumen avisa cuando la despensa o la energía están en riesgo.
+- La velocidad de una tarea depende de la habilidad, la moral, la energía y el hambre; por eso el **éxito estimado** que muestra la interfaz es una guía, no una garantía. Un fallo hace repetir parte del trabajo y baja la moral.
+- **Éxito de tarea:** se calcula con habilidad, moral, energía, hambre, estrés climático, cualificación y herramienta. Varía entre un mínimo y un máximo; una tarea fallida no desaparece, solo retrocede y encarece el resultado.
+
 ### Inventario y costos
 
 Los insumos se compran por lote y se consumen bajo **FEFO** (*First Expired, First Out*): primero vence, primero sale. Los lotes vencidos se convierten en merma. El precio de los alimentos varía con el mercado.
 
-Toda compra, venta, reparación, nómina y pérdida queda registrada en la contabilidad. La leche se vende al cierre del día si el camión está operativo; si no, se pierde.
+Toda compra, venta, reparación, nómina y pérdida queda registrada con **partida doble** (cargo y abono en cuentas distintas). La leche se vende al cierre del día si el camión está operativo; si no, se pierde y la merma queda asentada.
+
+### Contabilidad por partida doble
+
+La pestaña **Libros** permite auditar la gestión. Cada hecho económico genera un asiento con su fecha, concepto, categoría (compra, venta, tarea, nómina, misión, merma, crédito, obra, forja, comercio, relación, etc.) y sus líneas de **Debe** y **Haber**.
+
+- **Libro diario:** últimos asientos, con el efecto en caja y el detalle de cada cargo y abono.
+- **Libro mayor:** sumas y saldos por cuenta (`caja`, `inventario`, `activos`, ingresos operativos/misiones/otros, gastos operativos/personal/financieros, pérdidas, préstamos y patrimonio).
+- **Balance de comprobación:** total de cargos contra total de abonos. Si los libros cuadran, la diferencia es cero y la caja del mayor coincide con la caja real.
+- El asiento de apertura carga la caja inicial contra el patrimonio, de modo que el mayor arranca cuadrado. Las pérdidas por robo o vencimiento van contra `perdidas`; las obras, forjas y compras de equipo se reconocen como `activos`.
 
 ### Nómina y moral
 
@@ -154,8 +174,8 @@ Dependiendo de la temporada, el clima y el estado de la finca pueden ocurrir: ll
 |---|---|
 | **Planificar** | Leer el pronóstico, decidir si comprar alimento antes de la sequía, programar la rotación de potreros, prever la nómina y el mantenimiento, elegir prioridades y aceptar misiones alcanzables. |
 | **Organizar** | Asignar tareas según capacidad, cualificación, herramienta y protección; administrar lotes FEFO; distribuir el rebaño; decidir qué obra, forja o equipo atender primero. |
-| **Dirigir** | Pagar a tiempo, convocar reuniones, capacitar, elegir la dieta, contratar especialistas y dar de baja contratos temporales, gestionar la moral y comunicar prioridades. |
-| **Controlar** | Comparar caja, producción y merma; revisar tareas vencidas, integridad de equipos, maleza, riesgo de serpientes, avance de misiones, deudas y alertas; usar el reporte final para explicar resultados. |
+| **Dirigir** | Pagar a tiempo, convocar reuniones, capacitar, elegir la dieta, **alimentar y dar descanso al personal**, contratar especialistas y dar de baja contratos temporales, gestionar la moral y comunicar prioridades. |
+| **Controlar** | Comparar caja, producción y merma; revisar tareas vencidas, integridad de equipos, maleza, riesgo de serpientes, avance de misiones, deudas, **energía/hambre de la tripulación** y alertas; auditar los libros contables y usar el reporte final para explicar resultados. |
 
 La tensión central es que **siempre hay algo que hacer** y los recursos son limitados: cada decisión compite con otra. El juego no premia la acción aislada, sino la coherencia entre lo que se planea, se organiza, se dirige y se controla. Una decisión barata hoy puede volverse cara mañana: ahorrar en protección, mantenimiento, capacitación o relación vecinal tiene consecuencias visibles.
 
@@ -167,7 +187,7 @@ Al terminar la campaña se abre un reporte con:
 
 - Calificación **A/B/C/D** y puntaje.
 - Caja final, moral promedio, leche vendida, tareas completadas, merma, incidentes, reparaciones, animales perdidos y nóminas atrasadas.
-- Indicadores de los sistemas nuevos: misiones cumplidas/fallidas, ingresos y penalidades, amenazas resueltas, contrataciones, capacitaciones, obras, herramientas forjadas/rotas, cosechas de conuco, pesca, préstamos, intereses, deudas vencidas, trueques, ahorro, relación vecinal, plantas identificadas e incidentes por falta de protección.
+- Indicadores de los sistemas nuevos: misiones cumplidas/fallidas, ingresos y penalidades, amenazas resueltas, contrataciones, capacitaciones, obras, herramientas forjadas/rotas, cosechas de conuco, pesca, préstamos, intereses, deudas vencidas, trueques, ahorro, relación vecinal, plantas identificadas, incidentes por falta de protección, **raciones servidas, comidas compradas, agotamientos y tareas fallidas**.
 - Lectura del período con observaciones automáticas (positivas y negativas).
 - Gráfico de evolución de la caja al cierre de cada día.
 
@@ -214,6 +234,8 @@ Preguntas de discusión recomendadas:
 8. ¿Qué planta silvestre investigaron primero y por qué? ¿Qué se pierde cuando no se conoce el campo?
 9. ¿El crédito resolvió un problema real o solo trasladó la presión al futuro?
 10. ¿Qué decisión mejoró la relación vecinal y qué efecto tuvo en precios, trueques o regalos?
+11. ¿Cómo afectaron el hambre y el agotamiento a las tareas? ¿Se anticipó la compra de comida o se pagó la ración fuera de la finca?
+12. ¿Qué muestra el balance de comprobación? ¿Sirve para detectar una pérdida que no pasó por caja?
 
 ---
 
@@ -221,8 +243,8 @@ Preguntas de discusión recomendadas:
 
 Casi todo el balance está centralizado en archivos pequeños y legibles:
 
-- `src/config.ts`: duración del día, días de campaña, caja inicial, precios, insumos, equipos, trabajadores, cualificaciones, plantas, obras, herramientas, misiones y plazos.
-- `src/game.ts`: reglas de producción, consumo, costos, tareas, capacidad, protección, crédito, relación vecinal, nómina y fórmula de puntaje.
+- `src/config.ts`: duración del día, días de campaña, caja inicial, precios, insumos, equipos, trabajadores, cualificaciones, plantas, obras, herramientas, misiones, plazos y **constantes de energía, hambre y éxito de tareas**.
+- `src/game.ts`: reglas de producción, consumo, costos, tareas, capacidad, protección, crédito, relación vecinal, nómina, **energía/hambre, alimentación, descanso, éxito de tareas y fórmula de puntaje**.
 - `src/missions.ts`: generación de misiones del plan y de eventos.
 - `src/events.ts`: frecuencia y gravedad de los eventos aleatorios, incluidos tigres, cuatreros y serpientes.
 - `src/map.ts`: tamaño del mapa, zonas, potreros, corrales y cultivos.
@@ -257,12 +279,12 @@ src/config.ts       Constantes, insumos, equipos, oficios, plantas, obras y misi
 src/types.ts        Tipos y enums compartidos
 src/core.ts         RNG, formato y utilidades de tiempo
 src/map.ts          Construcción del mapa, zonas y consultas de terreno
-src/systems.ts      Clima, inventario FEFO, finanzas, equipos y etiquetas
+src/systems.ts      Clima, inventario FEFO, finanzas de partida doble, equipos y etiquetas
 src/game.ts         Estado central, simulación, tareas, acciones y reporte
 src/missions.ts     Misiones del plan y misiones disparadas por eventos
 src/events.ts       Eventos aleatorios ponderados y amenazas con plazo
 src/render.ts       Cámara, terreno, entidades, clima y dibujo procedural
-src/ui.ts           Paneles, tarjetas, decisiones, modales y acciones
+src/ui.ts           Paneles, tarjetas, decisiones, libros contables, modales y acciones
 src/style.css       Tema visual y diseño responsivo
 ```
 

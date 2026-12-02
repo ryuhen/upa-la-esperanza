@@ -249,7 +249,7 @@ export interface Worker {
   salary: number
   color: string
   taskId: number | null
-  state: 'idle' | 'caminando' | 'trabajando' | 'aprendiendo'
+  state: 'idle' | 'caminando' | 'trabajando' | 'aprendiendo' | 'descansando'
   note: string
   qualification: Qualification
   learning: Learning | null
@@ -257,6 +257,10 @@ export interface Worker {
   gearToolId: number | null
   heatStress: number
   rainFatigue: number
+  /** Energía física (0 agotado, 100 descansado). Se gasta trabajando y se recupera descansando. */
+  energy: number
+  /** Hambre acumulada (0 saciado, 100 hambriento). Se reduce comiendo. */
+  hunger: number
 }
 
 export type TaskType =
@@ -377,12 +381,61 @@ export interface Lot {
   boughtDay: number
 }
 
+/** Clasificación educativa de cada asiento contable. */
+export type LedgerCategory =
+  | 'compra'
+  | 'venta'
+  | 'tarea'
+  | 'mision'
+  | 'amenaza'
+  | 'evento'
+  | 'nomina'
+  | 'equipo'
+  | 'capacitacion'
+  | 'contratacion'
+  | 'credito'
+  | 'deuda'
+  | 'obra'
+  | 'forja'
+  | 'conuco'
+  | 'comercio'
+  | 'relacion'
+  | 'merma'
+  | 'otro'
+
+export type AccountId =
+  | 'caja'
+  | 'inventario'
+  | 'activos'
+  | 'ingresos_operativos'
+  | 'ingresos_misiones'
+  | 'otros_ingresos'
+  | 'gastos_operativos'
+  | 'gastos_personal'
+  | 'gastos_financieros'
+  | 'perdidas'
+  | 'prestamos'
+  | 'cuentas_por_pagar'
+  | 'patrimonio'
+
+/** Una línea de asiento: cargo (débito) o abono (crédito). */
+export interface LedgerLine {
+  account: AccountId
+  debit: number
+  credit: number
+}
+
 export interface FinanceEntry {
+  id: number
   day: number
   time: number
   concept: string
+  detail: string
+  /** Efecto neto sobre la caja; 0 en asientos no monetarios. */
   amount: number
-  kind: 'income' | 'expense'
+  kind: 'income' | 'expense' | 'neutral'
+  category: LedgerCategory
+  lines: LedgerLine[]
 }
 
 export type WeatherKind =

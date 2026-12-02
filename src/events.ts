@@ -43,6 +43,21 @@ function steal(game: Game): void {
   if (animal && game.rng.chance(0.5)) {
     game.animals = game.animals.filter((a) => a.id !== animal.id)
     game.tasks = game.tasks.filter((t) => t.data.animalId !== animal.id)
+    const loss = game.rng.int(600, 1000)
+    game.finance.journal(
+      `Robo de animal: ${animal.name}`,
+      game.day,
+      game.dayTime,
+      [
+        { account: 'perdidas', debit: loss, credit: 0 },
+        { account: 'patrimonio', debit: 0, credit: loss },
+      ],
+      {
+        category: 'merma',
+        kind: 'neutral',
+        detail: 'Pérdida de un animal del rebaño; no hay movimiento de caja.',
+      },
+    )
     game.stats.animalsLost++
     game.stats.incidents++
     game.addLog('bad', `Cuatreros se llevaron a ${animal.name}. La cerca rota facilitó la entrada.`)
@@ -57,11 +72,19 @@ function steal(game: Game): void {
     const value = stolen.value
     game.stats.wasteValue += value
     game.stats.incidents++
+    game.finance.loss(value, `Robo de ${stolen.qty.toFixed(0)} de ${ITEMS[item].name}`, game.day, game.dayTime, {
+      category: 'merma',
+      detail: 'Cuatreros entraron al almacén; el inventario se da de baja.',
+    })
     game.addLog('bad', `Cuatreros entraron al almacén y se llevaron ${stolen.qty.toFixed(0)} de ${ITEMS[item].name}.`)
     game.toast('¡Robo en el almacén!', 'bad')
   } else {
     const amount = game.rng.int(80, 220)
-    game.finance.spend(amount, 'Pérdida por cuatreros', game.day, game.dayTime)
+    game.finance.spend(amount, 'Pérdida por cuatreros', game.day, game.dayTime, {
+      category: 'merma',
+      counterAccount: 'perdidas',
+      detail: 'Dinero sustraído de la oficina; no hay contraprestación.',
+    })
     game.stats.incidents++
     game.addLog('bad', `Cuatreros forzaron la oficina y sustrajeron $${amount}.`)
     game.toast('¡Robo en la oficina!', 'bad')
