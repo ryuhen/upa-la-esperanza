@@ -6,7 +6,7 @@
   "description": "Simulador educativo de gestión agropecuaria 2D (top-down) con enfoque en rendimiento.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build --base=./",
     "preview": "vite preview"
   },
   "devDependencies": {

@@ -4,6 +4,8 @@ Simulador educativo 2D (vista superior) de gestión agropecuaria venezolana. El 
 
 El juego está pensado para clases de administración, gerencia agropecuaria, producción animal o formación técnica. No requiere conexión a internet ni recursos externos: el mapa, los animales y el clima se dibujan de forma procedural sobre HTML5 Canvas.
 
+**Versión pública para jugar en el navegador:** https://ryuhen.github.io/upa-la-esperanza/
+
 ---
 
 ## 1. Requisitos y ejecución
@@ -27,6 +29,8 @@ npm run preview   # sirve dist/ localmente
 ```
 
 El contenido de `dist/` puede publicarse en cualquier servidor estático (GitHub Pages, Netlify, un servidor escolar, etc.). No abras `dist/index.html` con doble clic: los módulos ES necesitan servirse por HTTP.
+
+La compilación usa rutas relativas (`vite build --base=./`) para que el juego funcione tanto en la raíz de un dominio como en una subcarpeta de GitHub Pages. Cada push a `main` ejecuta `.github/workflows/deploy.yml`, que compila y publica `dist/` automáticamente.
 
 ---
 
