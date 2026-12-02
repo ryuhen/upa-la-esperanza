@@ -1410,6 +1410,336 @@ input:focus-visible {
   color: #eaa08f;
 }
 
+/* Libro diario con columnas Debe/Haber y partida doble */
+
+.journal-table {
+  min-width: 520px;
+}
+
+.journal-table th.num.debit {
+  color: var(--green);
+}
+
+.journal-table th.num.credit {
+  color: var(--accent-2);
+}
+
+.journal-entry td {
+  padding-top: 7px;
+  vertical-align: top;
+  background: rgba(0, 0, 0, 0.16);
+  border-top: 1px solid rgba(243, 234, 211, 0.09);
+  white-space: normal;
+}
+
+.journal-date {
+  width: 58px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.journal-date span {
+  display: block;
+  color: var(--muted-2);
+  font-size: 8.5px;
+  font-weight: 400;
+}
+
+.journal-concept {
+  min-width: 190px;
+}
+
+.journal-concept strong {
+  display: block;
+  color: var(--cream);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.journal-concept span,
+.journal-concept em {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-2);
+  font-size: 9.3px;
+  font-style: normal;
+  line-height: 1.35;
+}
+
+.journal-concept em {
+  color: var(--muted);
+}
+
+.journal-line td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  border-top: 0;
+  background: transparent;
+}
+
+.journal-line.last td {
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(243, 234, 211, 0.07);
+}
+
+.journal-line .journal-account {
+  padding-left: 18px;
+  color: var(--cream-dim);
+  font-size: 9.8px;
+  white-space: normal;
+}
+
+.journal-arrow {
+  margin-right: 4px;
+  color: var(--muted-2);
+  font-size: 8px;
+}
+
+.journal-table .num.debit {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+.journal-table .num.credit {
+  color: var(--accent-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Indicadores, veredictos y archivo de ejercicios */
+
+.finance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+  gap: 7px;
+  margin: 10px 0;
+}
+
+.finance-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 9px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.finance-item span {
+  color: var(--muted-2);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.finance-item b {
+  color: var(--cream);
+  font-size: 13.5px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-item small {
+  color: var(--muted);
+  font-size: 9.3px;
+  line-height: 1.3;
+}
+
+.finance-item.good {
+  border-color: rgba(126, 203, 135, 0.3);
+}
+
+.finance-item.warn {
+  border-color: rgba(224, 173, 79, 0.32);
+}
+
+.finance-item.bad {
+  border-color: rgba(228, 122, 99, 0.34);
+}
+
+.verdict-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  margin: 12px 0;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.verdict-card.good {
+  border-color: rgba(126, 203, 135, 0.34);
+  background: linear-gradient(135deg, rgba(126, 203, 135, 0.08), rgba(0, 0, 0, 0.18));
+}
+
+.verdict-card.warn {
+  border-color: rgba(224, 173, 79, 0.34);
+  background: linear-gradient(135deg, rgba(224, 173, 79, 0.08), rgba(0, 0, 0, 0.18));
+}
+
+.verdict-card.bad {
+  border-color: rgba(228, 122, 99, 0.34);
+  background: linear-gradient(135deg, rgba(228, 122, 99, 0.08), rgba(0, 0, 0, 0.18));
+}
+
+.verdict-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  background: rgba(243, 234, 211, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.verdict-icon.big {
+  width: 68px;
+  height: 68px;
+  font-size: 34px;
+}
+
+.verdict-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.verdict-kicker {
+  color: var(--muted-2);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.verdict-copy h3 {
+  margin: 2px 0 4px;
+  color: var(--cream);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+.verdict-copy p {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.verdict-copy ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 10.3px;
+}
+
+.verdict-copy li::marker {
+  color: var(--accent);
+}
+
+.verdict-amount {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.verdict-amount span {
+  display: block;
+  color: var(--muted-2);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.verdict-amount b {
+  color: var(--accent-2);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-list {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.archive-row {
+  display: grid;
+  grid-template-columns: 96px minmax(150px, 1fr) auto auto minmax(160px, 1.2fr);
+  gap: 8px;
+  align-items: center;
+  padding: 7px 9px;
+  background: rgba(0, 0, 0, 0.16);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 10.3px;
+}
+
+.archive-row strong {
+  color: var(--cream);
+}
+
+.archive-row .positive {
+  color: var(--green);
+  font-weight: 700;
+}
+
+.archive-row .negative {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.archive-card {
+  margin-bottom: 7px;
+  background: rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.archive-card summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.archive-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.archive-card summary > span:first-child {
+  color: var(--cream);
+  font-weight: 700;
+}
+
+.archive-card summary > strong {
+  color: var(--accent-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-body {
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.close-hero {
+  background:
+    radial-gradient(620px 280px at 88% -40%, rgba(125, 189, 212, 0.18), transparent 70%),
+    radial-gradient(420px 220px at 12% -20%, rgba(224, 173, 79, 0.16), transparent 70%),
+    linear-gradient(145deg, rgba(126, 203, 135, 0.06), transparent 55%);
+}
+
 /* ------------------------------------------------------------------ */
 /* Potreros                                                           */
 /* ------------------------------------------------------------------ */
@@ -2605,6 +2935,19 @@ input:focus-visible {
 
   .report-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .archive-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .verdict-card {
+    flex-wrap: wrap;
+  }
+
+  .verdict-amount {
+    width: 100%;
+    text-align: left;
   }
 
   .modal-grid {

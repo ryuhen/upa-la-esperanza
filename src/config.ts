@@ -1,6 +1,7 @@
 // Reglas y constantes del juego. Todo lo que un docente quiera balancear vive aquí.
 
 import type {
+  CatastropheKind,
   CropKind,
   DietKey,
   LenderId,
@@ -23,10 +24,92 @@ export const DAY_SECONDS = 60
 /** Paso fijo de simulación (segundos de juego). 240 ticks por día. */
 export const SIM_STEP = 0.25
 export const START_HOUR = 6
-export const CAMPAIGN_DAYS = 30
+/**
+ * La UPA se administra por ejercicios fiscales de 365 días.
+ * Cada partida puede encadenar entre 15 y 20 ejercicios antes del cierre definitivo.
+ */
+export const FISCAL_DAYS = 365
+export const MIN_EXERCISES = 15
+export const MAX_EXERCISES = 20
+/** Alias histórico: algunos textos y módulos antiguos todavía lo consultan. */
+export const CAMPAIGN_DAYS = FISCAL_DAYS
 export const SEASON_LENGTH = 15
 export const PAYROLL_INTERVAL = 15
 export const START_CASH = 6000
+
+/** Catástrofes: probabilidad de que ocurra una por ejercicio y ventana del día. */
+export const CATASTROPHE_CHANCE = 0.62
+export const CATASTROPHE_MIN_DAY = 25
+export const CATASTROPHE_MAX_DAY = FISCAL_DAYS - 20
+
+export const CATASTROPHE_KINDS: CatastropheKind[] = [
+  'terremoto',
+  'inundacion',
+  'tsunami',
+  'huracan',
+  'zombis',
+  'extraterrestres',
+  'dragon',
+]
+
+export interface CatastropheDef {
+  label: string
+  icon: string
+  detail: string
+  severity: number
+}
+
+export const CATASTROPHE_INFO: Record<CatastropheKind, CatastropheDef> = {
+  terremoto: {
+    label: 'Terremoto',
+    icon: '🌋',
+    detail: 'El suelo se sacude: equipos, cercas y obras sufren daños. Toca reparar y volver a producir.',
+    severity: 3,
+  },
+  inundacion: {
+    label: 'Inundación',
+    icon: '🌊',
+    detail: 'El río se desborda, los caminos se anegan y el almacén pierde insumos.',
+    severity: 2,
+  },
+  tsunami: {
+    label: 'Tsunami',
+    icon: '🌊',
+    detail: 'Una ola enorme arrasa la ribera: pérdidas graves de inventario, animales y vialidad.',
+    severity: 4,
+  },
+  huracan: {
+    label: 'Huracán',
+    icon: '🌪️',
+    detail: 'Vientos huracanados destrozan techos, cercas y maquinaria; la logística queda al límite.',
+    severity: 4,
+  },
+  zombis: {
+    label: 'Invasión zombi',
+    icon: '🧟',
+    detail: 'Una horda cruza la finca: el personal entra en pánico y hay que patrullar el perímetro.',
+    severity: 3,
+  },
+  extraterrestres: {
+    label: 'Extraterrestres roba vacas',
+    icon: '🛸',
+    detail: 'Luces extrañas sobre el potrero: el rebaño desaparece sin explicación contable.',
+    severity: 3,
+  },
+  dragon: {
+    label: 'Dragón',
+    icon: '🐉',
+    detail: 'Un dragón sobrevuela la UPA y prende fuego a los potreros. Combate el incendio y salva el ganado.',
+    severity: 5,
+  },
+}
+
+/** Umbrales de la evaluación financiera del administrador. */
+export const ADMIN_DECORATION_SCORE = 78
+export const ADMIN_CHEQUE_SCORE = 55
+export const ADMIN_BONUS_RATE = 0.025
+export const ADMIN_CHEQUE_RATE = 0.012
+export const ADMIN_VALE_RATE = 0.04
 
 export const MILK_PRICE = 0.55
 export const EGG_PRICE = 0.18

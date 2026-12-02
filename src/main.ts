@@ -14,6 +14,7 @@ const hud = new HUD(game, renderer)
 
 game.onToast = (text, kind) => hud.toast(text, kind)
 game.onDecision = (record) => hud.showDecision(record)
+game.onExerciseClose = (result) => hud.showExerciseClose(result)
 game.onGameOver = (report) => hud.showGameOver(report)
 
 if (import.meta.env.DEV) {

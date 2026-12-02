@@ -10,9 +10,11 @@ import {
 import { clamp, currentHour, RNG } from './core'
 import type { FarmMap } from './map'
 import type {
+  AccountBalance,
   AccountId,
   Equipment,
   FinanceEntry,
+  FinancialIndicators,
   LedgerCategory,
   LedgerLine,
   Lot,
@@ -212,6 +214,7 @@ export const ACCOUNT_LABELS: Record<AccountId, string> = {
   caja: 'Caja',
   inventario: 'Inventario de insumos',
   activos: 'Activos productivos',
+  cuentas_por_cobrar: 'Cuentas por cobrar',
   ingresos_operativos: 'Ingresos operativos',
   ingresos_misiones: 'Ingresos por misiones',
   otros_ingresos: 'Otros ingresos',
@@ -222,6 +225,8 @@ export const ACCOUNT_LABELS: Record<AccountId, string> = {
   prestamos: 'Préstamos por pagar',
   cuentas_por_pagar: 'Cuentas por pagar',
   patrimonio: 'Patrimonio',
+  resultados: 'Resultados del ejercicio',
+  ganancias_perdidas: 'Ganancias y pérdidas acumuladas',
 }
 
 export const LEDGER_CATEGORY_LABELS: Record<LedgerCategory, string> = {
@@ -243,11 +248,14 @@ export const LEDGER_CATEGORY_LABELS: Record<LedgerCategory, string> = {
   comercio: 'Comercio',
   relacion: 'Relación vecinal',
   merma: 'Merma',
+  cierre: 'Cierre del ejercicio',
+  catastrofe: 'Catástrofe',
+  evaluacion: 'Evaluación del administrador',
   otro: 'Otro',
 }
 
-/** Cuentas que se cierran contra resultados y no representan caja. */
-const RESULT_ACCOUNTS: AccountId[] = [
+/** Cuentas de resultado que se cierran contra la cuenta puente `resultados`. */
+export const RESULT_ACCOUNTS: AccountId[] = [
   'ingresos_operativos',
   'ingresos_misiones',
   'otros_ingresos',
@@ -255,19 +263,37 @@ const RESULT_ACCOUNTS: AccountId[] = [
   'gastos_personal',
   'gastos_financieros',
   'perdidas',
+  'resultados',
+]
+
+/** Cuentas de naturaleza acreedora: su saldo se lee como haber − debe. */
+export const CREDIT_NORMAL_ACCOUNTS: AccountId[] = [
+  'ingresos_operativos',
+  'ingresos_misiones',
+  'otros_ingresos',
+  'prestamos',
+  'cuentas_por_pagar',
+  'patrimonio',
+  'resultados',
+  'ganancias_perdidas',
+]
+
+/** Cuentas permanentes que pasan al balance inicial del siguiente ejercicio. */
+export const PERMANENT_ACCOUNTS: AccountId[] = [
+  'caja',
+  'inventario',
+  'activos',
+  'cuentas_por_cobrar',
+  'prestamos',
+  'cuentas_por_pagar',
+  'patrimonio',
+  'ganancias_perdidas',
 ]
 
 export interface LedgerOptions {
   category?: LedgerCategory
   counterAccount?: AccountId
   detail?: string
-}
-
-export interface AccountBalance {
-  account: AccountId
-  debit: number
-  credit: number
-  balance: number
 }
 
 export class Finance {
@@ -371,8 +397,9 @@ export class Finance {
   }
 
   private push(entry: Omit<FinanceEntry, 'id'>): void {
+    // El libro debe conservar todos los asientos del ejercicio para poder
+    // archivarlo completo al cierre. La interfaz limita lo que muestra, no el libro.
     this.entries.push({ ...entry, id: this.nextEntryId++ })
-    if (this.entries.length > 400) this.entries.splice(0, this.entries.length - 400)
   }
 
   resetDaily(): void {
@@ -380,7 +407,19 @@ export class Finance {
     this.expenseToday = 0
   }
 
-  /** Sumas por cuenta para el libro mayor y el balance de comprobación. */
+  /** Copia profunda de los asientos, para archivar un ejercicio cerrado. */
+  snapshot(): FinanceEntry[] {
+    return this.entries.map((entry) => ({
+      ...entry,
+      lines: entry.lines.map((line) => ({ ...line })),
+    }))
+  }
+
+  /**
+   * Sumas por cuenta para el libro mayor y el balance de comprobación.
+   * Los saldos de cuentas acreedoras (ingresos, deudas, patrimonio) se leen
+   * como haber − debe; los de activos y gastos, como debe − haber.
+   */
   accountBalances(): AccountBalance[] {
     const map = new Map<AccountId, { debit: number; credit: number }>()
     for (const entry of this.entries) {
@@ -393,15 +432,40 @@ export class Finance {
     }
     return [...map.entries()]
       .map(([account, v]) => {
-        const result = RESULT_ACCOUNTS.includes(account)
+        const creditNormal = CREDIT_NORMAL_ACCOUNTS.includes(account)
         return {
           account,
           debit: v.debit,
           credit: v.credit,
-          balance: result ? v.credit - v.debit : v.debit - v.credit,
+          balance: creditNormal ? v.credit - v.debit : v.debit - v.credit,
         }
       })
       .sort((a, b) => a.account.localeCompare(b.account))
+  }
+
+  /**
+   * Cierra el período actual y abre el siguiente con las cuentas permanentes
+   * del balance anterior como asiento de apertura. El archivo del libro cerrado
+   * lo conserva el juego antes de llamar a este método.
+   */
+  startNewPeriod(openingLines: LedgerLine[], day: number, exercise: number): void {
+    this.entries = []
+    this.nextEntryId = 1
+    this.incomeToday = 0
+    this.expenseToday = 0
+    this.totalIncome = 0
+    this.totalExpense = 0
+    this.journal(
+      `Apertura del ejercicio ${exercise}: balance inicial`,
+      day,
+      0,
+      openingLines,
+      {
+        category: 'cierre',
+        kind: 'neutral',
+        detail: 'Las cuentas permanentes del ejercicio anterior se trasladan como saldo inicial.',
+      },
+    )
   }
 
   totalDebits(): number {
@@ -414,6 +478,66 @@ export class Finance {
     let t = 0
     for (const entry of this.entries) for (const line of entry.lines) t += line.credit
     return t
+  }
+}
+
+/**
+ * Calcula los indicadores financieros del ejercicio con los saldos del mayor.
+ * La prueba ácida excluye el inventario: solo caja y cuentas por cobrar.
+ */
+export function financialIndicators(
+  balances: AccountBalance[],
+  revenue: number,
+  expenses: number,
+): FinancialIndicators {
+  const bal = (account: AccountId): number =>
+    balances.find((b) => b.account === account)?.balance ?? 0
+  const cash = bal('caja')
+  const inventory = bal('inventario')
+  const receivables = bal('cuentas_por_cobrar')
+  const fixedAssets = bal('activos')
+  const totalAssets = cash + inventory + receivables + fixedAssets
+  const totalLiabilities = bal('prestamos') + bal('cuentas_por_pagar')
+  const netIncome = revenue - expenses
+  // Al calcular antes del cierre, el resultado del ejercicio todavía no vive en
+  // ganancias y pérdidas; se suma para que el patrimonio refleje la realidad.
+  const totalEquity = bal('patrimonio') + bal('ganancias_perdidas') + bal('resultados') + netIncome
+  const currentAssets = cash + inventory + receivables
+  const currentLiabilities = totalLiabilities
+  const workingCapital = currentAssets - currentLiabilities
+  const currentRatio = currentLiabilities > 0.01 ? currentAssets / currentLiabilities : 99
+  const acidTest = currentLiabilities > 0.01 ? (currentAssets - inventory) / currentLiabilities : 99
+  const debtRatio = totalAssets > 0.01 ? totalLiabilities / totalAssets : 0
+  const solvency = totalLiabilities > 0.01 ? totalAssets / totalLiabilities : 99
+  const netMargin = revenue > 0.01 ? netIncome / revenue : 0
+  const roa = totalAssets > 0.01 ? netIncome / totalAssets : 0
+  const roe = totalEquity > 0.01 ? netIncome / totalEquity : 0
+  const status: FinancialIndicators['status'] =
+    totalEquity <= 0 || debtRatio > 0.9 || acidTest < 0.5
+      ? 'endeudada'
+      : acidTest >= 1 && debtRatio <= 0.65 && netIncome >= 0
+        ? 'solvente'
+        : 'ajustada'
+  return {
+    totalAssets,
+    totalLiabilities,
+    totalEquity,
+    currentAssets,
+    inventory,
+    cash,
+    currentLiabilities,
+    workingCapital,
+    currentRatio,
+    acidTest,
+    debtRatio,
+    solvency,
+    revenue,
+    expenses,
+    netIncome,
+    netMargin,
+    roa,
+    roe,
+    status,
   }
 }
 

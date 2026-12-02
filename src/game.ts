@@ -1,10 +1,19 @@
 import {
+  ADMIN_BONUS_RATE,
+  ADMIN_CHEQUE_RATE,
+  ADMIN_CHEQUE_SCORE,
+  ADMIN_DECORATION_SCORE,
+  ADMIN_VALE_RATE,
   BANK_DAYS,
   BANK_LIMIT,
   BANK_RATE,
-  CAMPAIGN_DAYS,
   CANDIDATE_COUNT,
   CANDIDATE_REFRESH_DAYS,
+  CATASTROPHE_CHANCE,
+  CATASTROPHE_INFO,
+  CATASTROPHE_KINDS,
+  CATASTROPHE_MAX_DAY,
+  CATASTROPHE_MIN_DAY,
   CONUCO_DISCOUNT,
   CONUCO_GROWTH_DAYS,
   CONUCO_PLOTS,
@@ -14,6 +23,9 @@ import {
   DIET_INFO,
   EVENT_MAX_SECONDS,
   EVENT_MIN_SECONDS,
+  FISCAL_DAYS,
+  MAX_EXERCISES,
+  MIN_EXERCISES,
   EGG_PRICE,
   EXHAUSTED_ENERGY,
   HEN_NAMES,
@@ -103,13 +115,30 @@ import {
   ZONE_PATIO,
   ZONE_SUR,
 } from './map'
-import { EquipmentManager, Finance, Inventory, Pathfinder, Weather, seasonName } from './systems'
+import {
+  CREDIT_NORMAL_ACCOUNTS,
+  EquipmentManager,
+  Finance,
+  Inventory,
+  PERMANENT_ACCOUNTS,
+  RESULT_ACCOUNTS,
+  Pathfinder,
+  Weather,
+  financialIndicators,
+  seasonName,
+} from './systems'
 import { triggerRandomEvent } from './events'
 import { spawnEventMission, spawnPlanMission } from './missions'
 import {
   T,
+  type AccountBalance,
+  type AccountId,
+  type AdministratorVerdict,
   type Animal,
   type BuiltStructure,
+  type Catastrophe,
+  type CatastropheKind,
+  type ClosedExercise,
   type ConucoPlot,
   type ConstructionProject,
   type CropKind,
@@ -118,6 +147,9 @@ import {
   type DecisionRecord,
   type DietKey,
   type Equipment,
+  type FinanceEntry,
+  type FinancialIndicators,
+  type LedgerLine,
   type LogEntry,
   type LenderId,
   type Loan,
@@ -194,10 +226,49 @@ export interface GameReport {
     mealsServed: number
     mealsPaid: number
     exhaustions: number
+    catastrophes: number
+    catastropheLoss: number
+    decorations: number
+    cheques: number
+    vales: number
   }
   morale: number
   notes: string[]
   history: DayStats[]
+  exercise: number
+  totalExercises: number
+  closedExercises: ClosedExercise[]
+  finalVerdict: AdministratorVerdict | null
+}
+
+/** Resultado que la interfaz muestra al cerrar un ejercicio (no el último). */
+export interface ExerciseCloseResult {
+  exercise: number
+  totalExercises: number
+  closed: ClosedExercise
+  final: boolean
+}
+
+const REVENUE_ACCOUNTS: AccountId[] = [
+  'ingresos_operativos',
+  'ingresos_misiones',
+  'otros_ingresos',
+]
+
+const EXPENSE_ACCOUNTS: AccountId[] = [
+  'gastos_operativos',
+  'gastos_personal',
+  'gastos_financieros',
+  'perdidas',
+]
+
+const round2 = (value: number): number => Math.round(value * 100) / 100
+
+/** Valor en libros de cada animal para capitalizar el rebaño y registrar su salida. */
+const ANIMAL_BOOK_VALUE: Record<Animal['kind'], number> = {
+  vaca: 850,
+  cerdo: 520,
+  gallina: 110,
 }
 
 export class Game {
@@ -236,6 +307,15 @@ export class Game {
   over = false
   autoAssign = true
   selected: { x: number; y: number } | null = { x: 28, y: 22 }
+
+  /** Ejercicio fiscal actual (1..totalExercises) y total sorteado para la partida. */
+  exercise = 1
+  totalExercises = MIN_EXERCISES
+  closedExercises: ClosedExercise[] = []
+  catastrophes: Catastrophe[] = []
+  lastClose: ExerciseCloseResult | null = null
+  nextCatastropheDay = 0
+  nextCatastropheKind: CatastropheKind | null = null
 
   droughtDays = 0
   floodDays = 0
@@ -311,11 +391,17 @@ export class Game {
     mealsServed: 0,
     mealsPaid: 0,
     exhaustions: 0,
+    catastrophes: 0,
+    catastropheLoss: 0,
+    decorations: 0,
+    cheques: 0,
+    vales: 0,
   }
 
   onToast?: (text: string, kind: LogKind) => void
   onDecision?: (record: DecisionRecord) => void
   onGameOver?: (report: GameReport) => void
+  onExerciseClose?: (result: ExerciseCloseResult) => void
 
   private accumulator = 0
   private assignTimer = 0
@@ -328,22 +414,9 @@ export class Game {
   constructor(seed = (Date.now() >>> 0)) {
     this.seed = seed >>> 0
     this.rng = new RNG(this.seed)
+    this.totalExercises = MIN_EXERCISES + this.rng.int(0, MAX_EXERCISES - MIN_EXERCISES)
     this.map = createFarm(this.rng)
     this.finance = new Finance(START_CASH)
-    this.finance.journal(
-      'Apertura: capital inicial de la UPA',
-      1,
-      0,
-      [
-        { account: 'caja', debit: START_CASH, credit: 0 },
-        { account: 'patrimonio', debit: 0, credit: START_CASH },
-      ],
-      {
-        category: 'otro',
-        kind: 'neutral',
-        detail: 'Saldo con el que arranca la finca; permite cuadrar la caja en el libro mayor.',
-      },
-    )
 
     this.weather.newSeason(this.rng, 0)
     this.weather.rollDay(this.rng)
@@ -359,10 +432,46 @@ export class Game {
     this.rollCandidates()
     this.rollTradeOffers()
     spawnPlanMission(this)
+    this.openInitialExercise()
+    this.scheduleCatastrophe()
 
     this.addLog('info', 'Llegas a la UPA La Esperanza: una finca con potencial, pero con cuentas atrasadas y equipos cansados.')
-    this.addLog('info', 'Objetivo: completar 30 días de gestión, pagar la nómina y entregar la unidad en verde.')
-    this.addLog('warn', 'Revisa Tareas, Insumos y Equipos antes de acelerar el tiempo.')
+    this.addLog('info', `Objetivo: administrar ${this.totalExercises} ejercicios fiscales de ${FISCAL_DAYS} días. Cada cierre evalúa tus finanzas y tu gestión.`)
+    this.addLog('warn', 'Revisa Tareas, Insumos y Equipos antes de acelerar el tiempo. El libro se cierra al día 365 de cada ejercicio.')
+  }
+
+  /** Asiento de apertura con caja, inventario, rebaño y maquinaria valorados. */
+  private openInitialExercise(): void {
+    const inventoryValue = Math.round(this.inventory.value() * 100) / 100
+    const equipmentValue = Math.round(
+      this.equipment.list.reduce((sum, e) => sum + e.replaceCost * (e.integrity / 100) * 0.6, 0) * 100,
+    ) / 100
+    const herdValue = round2(
+      this.animals.reduce((sum, animal) => sum + this.animalBookValue(animal.kind), 0),
+    )
+    const structureValue = round2(
+      this.structures.reduce((sum, structure) => {
+        const def = STRUCTURE_DEFS.find((item) => item.kind === structure.kind)
+        return sum + (def?.cost ?? 150) * 0.6
+      }, 0),
+    )
+    const productiveValue = round2(equipmentValue + herdValue + structureValue)
+    const capital = round2(START_CASH + inventoryValue + productiveValue)
+    const lines: LedgerLine[] = [
+      { account: 'caja', debit: START_CASH, credit: 0 },
+      { account: 'inventario', debit: inventoryValue, credit: 0 },
+      { account: 'activos', debit: productiveValue, credit: 0 },
+      { account: 'patrimonio', debit: 0, credit: capital },
+    ]
+    this.finance.journal('Apertura: capital inicial de la UPA', 1, 0, lines, {
+      category: 'cierre',
+      kind: 'neutral',
+      detail: `Balance inicial del ejercicio 1: caja ${formatMoney(START_CASH)}, inventario ${formatMoney(inventoryValue)}, rebaño ${formatMoney(herdValue)} y maquinaria ${formatMoney(equipmentValue)} aportados a la unidad de producción.`,
+    })
+  }
+
+  private animalBookValue(kind: Animal['kind']): number {
+    return ANIMAL_BOOK_VALUE[kind]
   }
 
   /* ------------------------------------------------------------------ */
@@ -686,12 +795,11 @@ export class Game {
     if (this.dayTime >= DAY_SECONDS) {
       this.dayTime -= DAY_SECONDS
       this.endOfDay()
-      this.day++
-      if (this.day > CAMPAIGN_DAYS) {
-        this.day = CAMPAIGN_DAYS
-        this.endGame('Cierre de campaña', true)
+      if (this.day >= FISCAL_DAYS) {
+        this.closeExercise()
         return
       }
+      this.day++
       this.startOfDay()
     }
 
@@ -741,6 +849,13 @@ export class Game {
 
     if (this.droughtDays > 0) this.droughtDays--
     if (this.floodDays > 0) this.floodDays--
+
+    if (this.nextCatastropheKind && this.nextCatastropheDay === this.day) {
+      const kind = this.nextCatastropheKind
+      this.nextCatastropheKind = null
+      this.nextCatastropheDay = 0
+      this.triggerCatastrophe(kind)
+    }
 
     this.updateMarket()
     this.expireInventory()
@@ -847,7 +962,7 @@ export class Game {
       morale,
       incidents: this.incidentsToday,
     })
-    if (this.dayHistory.length > 60) this.dayHistory.shift()
+    if (this.dayHistory.length > FISCAL_DAYS) this.dayHistory.shift()
 
     this.addLog(
       'info',
@@ -1432,6 +1547,23 @@ export class Game {
     this.stats.animalsLost++
     this.stats.incidents++
     this.incidentsToday++
+    const bookValue = round2(this.animalBookValue(a.kind))
+    if (bookValue > 0) {
+      this.finance.journal(
+        `Muerte de animal: ${a.name}`,
+        this.day,
+        this.dayTime,
+        [
+          { account: 'perdidas', debit: bookValue, credit: 0 },
+          { account: 'activos', debit: 0, credit: bookValue },
+        ],
+        {
+          category: 'merma',
+          kind: 'neutral',
+          detail: `${a.kind} del rebaño: se da de baja su valor en libros, sin movimiento de caja.`,
+        },
+      )
+    }
     this.addLog('bad', `${a.name} (${a.kind}) murió. Pérdida productiva y contable.`)
     this.toast(`Murió ${a.name}`, 'bad')
     for (const task of this.tasks) {
@@ -3415,10 +3547,19 @@ export class Game {
       }
       this.animals = this.animals.filter((a) => a.id !== cow.id)
       this.tasks = this.tasks.filter((t) => t.data.animalId !== cow.id)
-      this.finance.income(offer.price, `Venta de ${cow.name}`, this.day, this.dayTime, {
+      const bookValue = round2(this.animalBookValue(cow.kind))
+      const gain = round2(offer.price - bookValue)
+      const saleLines: LedgerLine[] = [
+        { account: 'caja', debit: offer.price, credit: 0 },
+        { account: 'activos', debit: 0, credit: bookValue },
+      ]
+      if (gain > 0) saleLines.push({ account: 'otros_ingresos', debit: 0, credit: gain })
+      else if (gain < 0) saleLines.push({ account: 'perdidas', debit: -gain, credit: 0 })
+      this.finance.journal(`Venta de ${cow.name}`, this.day, this.dayTime, saleLines, {
         category: 'comercio',
-        counterAccount: 'otros_ingresos',
-        detail: `Venta de una vaca del rebaño; el animal sale de la finca.`,
+        kind: 'income',
+        amount: offer.price,
+        detail: `Venta de una vaca del rebaño; se da de baja su valor en libros y se reconoce la diferencia como resultado.`,
       })
       detail += ` Se vendió ${cow.name}.`
     }
@@ -3924,6 +4065,752 @@ export class Game {
   }
 
   /* ------------------------------------------------------------------ */
+  /* Indicadores, cierre fiscal y evaluación del administrador           */
+  /* ------------------------------------------------------------------ */
+
+  private balanceOf(balances: AccountBalance[], account: AccountId): number {
+    return balances.find((b) => b.account === account)?.balance ?? 0
+  }
+
+  /** Ingresos, gastos y resultado del ejercicio a partir de las cuentas de resultado. */
+  private resultTotals(balances: AccountBalance[]): {
+    revenue: number
+    expenses: number
+    netIncome: number
+  } {
+    let revenue = 0
+    let expenses = 0
+    for (const account of REVENUE_ACCOUNTS) {
+      revenue += Math.max(0, this.balanceOf(balances, account))
+    }
+    for (const account of EXPENSE_ACCOUNTS) {
+      expenses += Math.max(0, this.balanceOf(balances, account))
+    }
+    return { revenue: round2(revenue), expenses: round2(expenses), netIncome: round2(revenue - expenses) }
+  }
+
+  /** Instantánea financiera que también usa la pestaña Libros durante el ejercicio. */
+  financialSnapshot(): {
+    balances: AccountBalance[]
+    revenue: number
+    expenses: number
+    netIncome: number
+    indicators: FinancialIndicators
+  } {
+    const balances = this.finance.accountBalances()
+    const totals = this.resultTotals(balances)
+    return {
+      balances,
+      ...totals,
+      indicators: financialIndicators(balances, totals.revenue, totals.expenses),
+    }
+  }
+
+  private adjustInventoryToPhysical(day: number): void {
+    const ledger = this.balanceOf(this.finance.accountBalances(), 'inventario')
+    const physical = round2(this.inventory.value())
+    const difference = round2(ledger - physical)
+    if (Math.abs(difference) < 0.01) return
+    if (difference > 0) {
+      this.finance.journal(
+        'Ajuste de cierre: inventario físico',
+        day,
+        this.dayTime,
+        [
+          { account: 'perdidas', debit: difference, credit: 0 },
+          { account: 'inventario', debit: 0, credit: difference },
+        ],
+        {
+          category: 'cierre',
+          kind: 'neutral',
+          detail: `El mayor registraba ${formatMoney(ledger)} y el almacén físico vale ${formatMoney(physical)}; se reconoce la merma no asentada.`,
+        },
+      )
+      this.stats.wasteValue += difference
+    } else {
+      const gain = -difference
+      this.finance.journal(
+        'Ajuste de cierre: inventario físico',
+        day,
+        this.dayTime,
+        [
+          { account: 'inventario', debit: gain, credit: 0 },
+          { account: 'otros_ingresos', debit: 0, credit: gain },
+        ],
+        {
+          category: 'cierre',
+          kind: 'neutral',
+          detail: `El almacén físico vale ${formatMoney(physical)} y el mayor registraba ${formatMoney(ledger)}; se reconoce el inventario no asentado.`,
+        },
+      )
+    }
+  }
+
+  private applyAnnualDepreciation(day: number): void {
+    const active = this.balanceOf(this.finance.accountBalances(), 'activos')
+    const depreciation = round2(active * 0.1)
+    if (depreciation < 0.01) return
+    this.finance.journal(
+      'Depreciación anual de activos productivos',
+      day,
+      this.dayTime,
+      [
+        { account: 'gastos_operativos', debit: depreciation, credit: 0 },
+        { account: 'activos', debit: 0, credit: depreciation },
+      ],
+      {
+        category: 'cierre',
+        kind: 'neutral',
+        detail: '10% del valor en libros de los activos productivos: desgaste de un ejercicio completo.',
+      },
+    )
+  }
+
+  private closeResultAccounts(day: number): void {
+    const balances = this.finance.accountBalances()
+    const revenueLines: LedgerLine[] = []
+    let revenueTotal = 0
+    for (const account of REVENUE_ACCOUNTS) {
+      const value = round2(Math.max(0, this.balanceOf(balances, account)))
+      if (value < 0.01) continue
+      revenueTotal += value
+      revenueLines.push({ account, debit: value, credit: 0 })
+    }
+    if (revenueTotal > 0) {
+      revenueLines.push({ account: 'resultados', debit: 0, credit: round2(revenueTotal) })
+      this.finance.journal(
+        'Cierre de cuentas de ingresos',
+        day,
+        this.dayTime,
+        revenueLines,
+        {
+          category: 'cierre',
+          kind: 'neutral',
+          detail: 'Los ingresos del ejercicio se trasladan a la cuenta de resultados.',
+        },
+      )
+    }
+
+    const expenseLines: LedgerLine[] = []
+    let expenseTotal = 0
+    for (const account of EXPENSE_ACCOUNTS) {
+      const value = round2(Math.max(0, this.balanceOf(this.finance.accountBalances(), account)))
+      if (value < 0.01) continue
+      expenseTotal += value
+      expenseLines.push({ account, debit: 0, credit: value })
+    }
+    if (expenseTotal > 0) {
+      expenseLines.push({ account: 'resultados', debit: round2(expenseTotal), credit: 0 })
+      this.finance.journal(
+        'Cierre de cuentas de gastos y pérdidas',
+        day,
+        this.dayTime,
+        expenseLines,
+        {
+          category: 'cierre',
+          kind: 'neutral',
+          detail: 'Los gastos, pérdidas y mermas del ejercicio se trasladan a la cuenta de resultados.',
+        },
+      )
+    }
+
+    const resultBalance = round2(this.balanceOf(this.finance.accountBalances(), 'resultados'))
+    if (resultBalance > 0.01) {
+      this.finance.journal(
+        'Traslado de la utilidad del ejercicio',
+        day,
+        this.dayTime,
+        [
+          { account: 'resultados', debit: resultBalance, credit: 0 },
+          { account: 'ganancias_perdidas', debit: 0, credit: resultBalance },
+        ],
+        {
+          category: 'cierre',
+          kind: 'neutral',
+          detail: `Utilidad de ${formatMoney(resultBalance)}: pasa a ganancias y pérdidas acumuladas.`,
+        },
+      )
+    } else if (resultBalance < -0.01) {
+      const loss = -resultBalance
+      this.finance.journal(
+        'Traslado de la pérdida del ejercicio',
+        day,
+        this.dayTime,
+        [
+          { account: 'ganancias_perdidas', debit: loss, credit: 0 },
+          { account: 'resultados', debit: 0, credit: loss },
+        ],
+        {
+          category: 'cierre',
+          kind: 'neutral',
+          detail: `Pérdida de ${formatMoney(loss)}: reduce las ganancias y pérdidas acumuladas.`,
+        },
+      )
+    }
+  }
+
+  /**
+   * Evalúa al administrador con los indicadores del ejercicio y decide si
+   * recibe condecoración con bono, cheque o un vale para pagar daños.
+   */
+  private evaluateAdministrator(indicators: FinancialIndicators): AdministratorVerdict {
+    let score = 50
+    const notes: string[] = []
+
+    if (indicators.netIncome > 0) {
+      score += 18
+      notes.push(`El ejercicio dejó utilidad de ${formatMoney(indicators.netIncome)}.`)
+    } else if (indicators.netIncome < 0) {
+      score -= 20
+      notes.push(`El ejercicio cerró con pérdida de ${formatMoney(-indicators.netIncome)}.`)
+    } else {
+      notes.push('El ejercicio cerró sin utilidad ni pérdida.')
+    }
+
+    if (indicators.acidTest >= 1.2) {
+      score += 10
+      notes.push(`Prueba ácida holgada (${indicators.acidTest.toFixed(2)}): la caja cubre las deudas corrientes.`)
+    } else if (indicators.acidTest >= 1) {
+      score += 6
+      notes.push(`Prueba ácida saludable (${indicators.acidTest.toFixed(2)}).`)
+    } else if (indicators.acidTest >= 0.7) {
+      score -= 2
+      notes.push(`Prueba ácida ajustada (${indicators.acidTest.toFixed(2)}): conviene reforzar la caja.`)
+    } else {
+      score -= 12
+      notes.push(`Prueba ácida crítica (${indicators.acidTest.toFixed(2)}): la caja no cubre los compromisos inmediatos.`)
+    }
+
+    if (indicators.debtRatio <= 0.4) {
+      score += 8
+      notes.push(`Endeudamiento bajo (${(indicators.debtRatio * 100).toFixed(0)}% de los activos).`)
+    } else if (indicators.debtRatio <= 0.65) {
+      score += 4
+      notes.push(`Endeudamiento controlado (${(indicators.debtRatio * 100).toFixed(0)}%).`)
+    } else if (indicators.debtRatio <= 0.85) {
+      score -= 4
+      notes.push(`Endeudamiento alto (${(indicators.debtRatio * 100).toFixed(0)}%).`)
+    } else {
+      score -= 10
+      notes.push(`Endeudamiento crítico (${(indicators.debtRatio * 100).toFixed(0)}%).`)
+    }
+
+    if (indicators.netMargin >= 0.15) {
+      score += 8
+      notes.push(`Margen neto excelente (${(indicators.netMargin * 100).toFixed(1)}%).`)
+    } else if (indicators.netMargin >= 0.05) {
+      score += 4
+      notes.push(`Margen neto positivo (${(indicators.netMargin * 100).toFixed(1)}%).`)
+    } else if (indicators.netMargin < 0) {
+      score -= 8
+      notes.push('Margen neto negativo: los ingresos no alcanzaron para cubrir los gastos.')
+    }
+
+    if (indicators.cash >= 0) score += 4
+    else {
+      score -= 10
+      notes.push('La caja terminó en negativo: hay que refinanciar o vender activos.')
+    }
+    if (indicators.workingCapital > 0) {
+      score += 4
+      notes.push(`Capital de trabajo positivo (${formatMoney(indicators.workingCapital)}).`)
+    } else {
+      score -= 4
+      notes.push(`Capital de trabajo negativo (${formatMoney(indicators.workingCapital)}).`)
+    }
+
+    const broken = this.equipment.brokenList().length
+    if (broken === 0) score += 4
+    else {
+      score -= Math.min(10, broken * 3)
+      notes.push(`${broken} equipo(s) fuera de servicio al cierre.`)
+    }
+    const morale = this.avgMorale()
+    if (morale >= 60) score += 4
+    else if (morale < 40) {
+      score -= 6
+      notes.push(`Moral baja al cierre (${morale.toFixed(0)}/100).`)
+    }
+    const catastrophesThisExercise = this.catastrophes.filter((c) => c.exercise === this.exercise).length
+    if (catastrophesThisExercise > 0) {
+      score -= Math.min(10, catastrophesThisExercise * 4)
+      notes.push(`El ejercicio sufrió ${catastrophesThisExercise} catástrofe(s).`)
+    }
+
+    score = Math.round(clamp(score, 0, 100))
+    if (score >= ADMIN_DECORATION_SCORE) {
+      const amount = Math.max(250, Math.round((indicators.totalAssets * ADMIN_BONUS_RATE) / 50) * 50)
+      return {
+        score,
+        award: 'condecoracion',
+        title: 'Condecoración al mérito administrativo',
+        message: 'La junta directiva reconoce tu gestión: recibes una condecoración y un bono en efectivo para la UPA.',
+        amount,
+        icon: '🏅',
+        notes,
+      }
+    }
+    if (score >= ADMIN_CHEQUE_SCORE) {
+      const amount = Math.max(120, Math.round((indicators.totalAssets * ADMIN_CHEQUE_RATE) / 10) * 10)
+      return {
+        score,
+        award: 'cheque',
+        title: 'Cheque de reconocimiento',
+        message: 'La gestión fue aceptable: la junta emite un cheque para premiar el ejercicio y reforzar la caja.',
+        amount,
+        icon: '🧾',
+        notes,
+      }
+    }
+    const amount = Math.max(
+      180,
+      Math.round((Math.max(0, -indicators.netIncome) + indicators.expenses * ADMIN_VALE_RATE) / 10) * 10,
+    )
+    return {
+      score,
+      award: 'vale',
+      title: 'Vale para pagar daños',
+      message: 'El ejercicio no alcanzó el estándar: deberás firmar un vale para cubrir las pérdidas y daños causados a la UPA.',
+      amount,
+      icon: '📝',
+      notes,
+    }
+  }
+
+  private applyAdministratorAward(verdict: AdministratorVerdict): void {
+    if (verdict.award === 'vale') {
+      this.stats.vales++
+      this.finance.journal(
+        `${verdict.title} (${formatMoney(verdict.amount)})`,
+        this.day,
+        this.dayTime,
+        [
+          { account: 'perdidas', debit: verdict.amount, credit: 0 },
+          { account: 'cuentas_por_pagar', debit: 0, credit: verdict.amount },
+        ],
+        {
+          category: 'evaluacion',
+          kind: 'neutral',
+          detail: 'El vale queda como cuenta por pagar; no sale caja en este momento.',
+        },
+      )
+      this.addLog('bad', `${verdict.title}: ${formatMoney(verdict.amount)} quedan como deuda con la junta.`)
+      this.toast(`Vale por ${formatMoney(verdict.amount)}`, 'bad')
+      return
+    }
+    if (verdict.award === 'condecoracion') this.stats.decorations++
+    else this.stats.cheques++
+    this.finance.income(verdict.amount, verdict.title, this.day, this.dayTime, {
+      category: 'evaluacion',
+      counterAccount: 'otros_ingresos',
+      detail: verdict.message,
+    })
+    this.addLog('good', `${verdict.title}: ingreso de ${formatMoney(verdict.amount)}.`)
+    this.toast(`${verdict.icon} ${verdict.title}`, 'good')
+  }
+
+  /** Convierte el balance final en las líneas del asiento de apertura siguiente. */
+  private buildOpeningLines(balances: AccountBalance[]): LedgerLine[] {
+    const lines: LedgerLine[] = []
+    for (const account of PERMANENT_ACCOUNTS) {
+      const value = round2(this.balanceOf(balances, account))
+      if (Math.abs(value) < 0.01) continue
+      const creditNormal = CREDIT_NORMAL_ACCOUNTS.includes(account)
+      if (creditNormal) {
+        if (value > 0) lines.push({ account, debit: 0, credit: value })
+        else lines.push({ account, debit: -value, credit: 0 })
+      } else {
+        if (value > 0) lines.push({ account, debit: value, credit: 0 })
+        else lines.push({ account, debit: 0, credit: -value })
+      }
+    }
+    const debit = round2(lines.reduce((sum, line) => sum + line.debit, 0))
+    const credit = round2(lines.reduce((sum, line) => sum + line.credit, 0))
+    const difference = round2(debit - credit)
+    if (Math.abs(difference) > 0.005) {
+      const equity = lines.find((line) => line.account === 'ganancias_perdidas')
+      if (equity) {
+        if (difference > 0) equity.credit = round2(equity.credit + difference)
+        else equity.debit = round2(equity.debit - difference)
+      } else {
+        lines.push(
+          difference > 0
+            ? { account: 'ganancias_perdidas', debit: 0, credit: difference }
+            : { account: 'ganancias_perdidas', debit: -difference, credit: 0 },
+        )
+      }
+    }
+    return lines
+  }
+
+  private advanceExercise(openingLines: LedgerLine[]): void {
+    const carryPayroll = this.payrollDue
+    this.exercise++
+    this.day = 1
+    this.dayTime = 0
+    this.dayHistory = []
+    this.tasks = []
+    this.missions = []
+    this.dangers = []
+    this.tradeOffers = []
+    // Una nómina impaga no se perdona con el cierre: pasa como obligación al
+    // nuevo ejercicio y debe pagarse para recuperar la moral del equipo.
+    this.payrollDue = carryPayroll
+    this.nextPayrollDay = carryPayroll ? 1 : PAYROLL_INTERVAL
+    this.nextMissionDay = 1 + MISSION_INTERVAL_DAYS
+    this.nextCandidateDay = 1 + CANDIDATE_REFRESH_DAYS
+    this.nextTradeDay = 1 + TRADE_REFRESH_DAYS
+    this.lastMeetingDay = -99
+    this.lastTrainingDay = -99
+    this.lastSkillDrillDay = -99
+    this.lastRevealDay = -99
+    this.lastPpeWarningDay = -99
+    this.lastStaffWarningDay = -99
+    this.droughtDays = 0
+    this.floodDays = 0
+    this.milkToday = 0
+    this.milkLostToday = 0
+    this.eggsToday = 0
+    this.tasksDoneToday = 0
+    this.incidentsToday = 0
+    this.wasteToday = 0
+    this.finance.startNewPeriod(openingLines, 1, this.exercise)
+    this.weather.newSeason(this.rng, 0)
+    this.weather.rollDay(this.rng)
+    this.weather.update(0, false, false)
+    this.rollCandidates()
+    this.rollTradeOffers()
+    spawnPlanMission(this)
+    this.scheduleCatastrophe()
+    this.addLog(
+      'info',
+      `Comienza el ejercicio ${this.exercise} de ${this.totalExercises}. Se mantienen la nómina pendiente, la maquinaria, el inventario y las deudas del balance anterior.`,
+    )
+    this.toast(`Ejercicio ${this.exercise} de ${this.totalExercises}`, 'info')
+    this.scanForIssues()
+  }
+
+  private closeExercise(): void {
+    if (this.over) return
+    this.paused = true
+    const endDay = this.day
+    const startDay = 1
+    this.addLog('info', `Cierre del ejercicio ${this.exercise}: se preparan ajustes y asientos de cierre.`)
+
+    this.adjustInventoryToPhysical(endDay)
+    this.applyAnnualDepreciation(endDay)
+
+    const beforeAward = this.financialSnapshot()
+    const verdict = this.evaluateAdministrator(beforeAward.indicators)
+    this.applyAdministratorAward(verdict)
+
+    const afterAward = this.financialSnapshot()
+    this.closeResultAccounts(endDay)
+    const finalBalances = this.finance.accountBalances()
+    const closed: ClosedExercise = {
+      exercise: this.exercise,
+      startDay,
+      endDay,
+      entries: this.finance.snapshot(),
+      balances: finalBalances.map((b) => ({ ...b })),
+      indicators: afterAward.indicators,
+      verdict,
+      netIncome: afterAward.netIncome,
+      revenue: afterAward.revenue,
+      expenses: afterAward.expenses,
+      history: [...this.dayHistory],
+      catastrophes: this.catastrophes.filter((c) => c.exercise === this.exercise),
+      stats: { ...this.stats },
+    }
+    this.closedExercises.push(closed)
+    this.lastClose = {
+      exercise: this.exercise,
+      totalExercises: this.totalExercises,
+      closed,
+      final: this.exercise >= this.totalExercises,
+    }
+
+    const resultLabel = closed.netIncome >= 0 ? 'utilidad' : 'pérdida'
+    this.addLog(
+      closed.netIncome >= 0 ? 'good' : 'warn',
+      `Ejercicio ${this.exercise} cerrado: ${resultLabel} de ${formatMoney(Math.abs(closed.netIncome))}. Evaluación: ${verdict.score}/100 (${verdict.award}).`,
+    )
+
+    if (this.exercise >= this.totalExercises) {
+      this.endGame(`Cierre del ejercicio ${this.exercise}: fin de la partida`, true)
+      return
+    }
+
+    const openingLines = this.buildOpeningLines(finalBalances)
+    this.advanceExercise(openingLines)
+    this.onExerciseClose?.(this.lastClose)
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Catástrofes                                                         */
+  /* ------------------------------------------------------------------ */
+
+  private scheduleCatastrophe(): void {
+    this.nextCatastropheKind = null
+    this.nextCatastropheDay = 0
+    if (!this.rng.chance(CATASTROPHE_CHANCE)) return
+    this.nextCatastropheKind = this.rng.pick(CATASTROPHE_KINDS)
+    this.nextCatastropheDay = this.rng.int(CATASTROPHE_MIN_DAY, CATASTROPHE_MAX_DAY)
+  }
+
+  private damageInventory(ratio: number): number {
+    let value = 0
+    for (const item of Object.keys(ITEMS) as ItemId[]) {
+      const qty = this.inventory.total(item)
+      if (qty <= 0) continue
+      const lost = this.inventory.consume(item, qty * ratio)
+      value += lost.value
+    }
+    value = round2(value)
+    if (value > 0) {
+      this.finance.loss(
+        value,
+        'Pérdida de inventario por catástrofe',
+        this.day,
+        this.dayTime,
+        {
+          category: 'catastrofe',
+          detail: 'Insumos destruidos o arrastrados por la catástrofe; se dan de baja del almacén.',
+        },
+      )
+    }
+    return value
+  }
+
+  private loseAnimals(count: number): { animals: number; value: number } {
+    let lost = 0
+    let value = 0
+    const candidates = [...this.animals]
+    for (let i = 0; i < count && candidates.length; i++) {
+      const animal = this.rng.pick(candidates)
+      candidates.splice(candidates.indexOf(animal), 1)
+      this.animals = this.animals.filter((a) => a.id !== animal.id)
+      this.tasks = this.tasks.filter((t) => t.data.animalId !== animal.id)
+      lost++
+      value += this.animalBookValue(animal.kind)
+    }
+    value = round2(value)
+    if (value > 0) {
+      this.finance.journal(
+        'Pérdida de animales por catástrofe',
+        this.day,
+        this.dayTime,
+        [
+          { account: 'perdidas', debit: value, credit: 0 },
+          { account: 'activos', debit: 0, credit: value },
+        ],
+        {
+          category: 'catastrofe',
+          kind: 'neutral',
+          detail: `${lost} animal(es) del rebaño se perdieron; se da de baja su valor en libros y no hay movimiento de caja.`,
+        },
+      )
+    }
+    return { animals: lost, value }
+  }
+
+  private damageEquipment(keys: Equipment['key'][], severity: number): number {
+    let loss = 0
+    for (const key of keys) {
+      const equipment = this.equipment.get(key)
+      if (!equipment) continue
+      const impact = round2(equipment.replaceCost * 0.12 * severity)
+      equipment.integrity = clamp(equipment.integrity - severity * 12, 0, 100)
+      if (severity >= 3) this.breakEquipment(key)
+      loss += impact
+      this.finance.journal(
+        `Daño de catástrofe: ${equipment.name}`,
+        this.day,
+        this.dayTime,
+        [
+          { account: 'perdidas', debit: impact, credit: 0 },
+          { account: 'activos', debit: 0, credit: impact },
+        ],
+        {
+          category: 'catastrofe',
+          kind: 'neutral',
+          detail: 'Deterioro extraordinario del equipo por la catástrofe.',
+        },
+      )
+    }
+    return round2(loss)
+  }
+
+  private damageStructure(severity: number): number {
+    if (!this.structures.length || severity < 3) return 0
+    const structure = this.rng.pick(this.structures)
+    this.structures = this.structures.filter((s) => s.id !== structure.id)
+    const loss = round2(150 + severity * 60)
+    this.finance.journal(
+      `Obra destruida por catástrofe: ${structure.kind}`,
+      this.day,
+      this.dayTime,
+      [
+        { account: 'perdidas', debit: loss, credit: 0 },
+        { account: 'activos', debit: 0, credit: loss },
+      ],
+      {
+        category: 'catastrofe',
+        kind: 'neutral',
+        detail: 'Una obra de la finca quedó destruida; se da de baja su valor en libros.',
+      },
+    )
+    return loss
+  }
+
+  /** Dispara una catástrofe concreta. Es pública para pruebas y para el modo docente. */
+  triggerCatastrophe(kind?: CatastropheKind): Catastrophe {
+    const chosen = kind ?? this.rng.pick(CATASTROPHE_KINDS)
+    const info = CATASTROPHE_INFO[chosen]
+    const severity = info.severity
+    let lossValue = 0
+    let animalsLost = 0
+    let tasksCreated = 0
+    const createTask = (type: TaskType, x: number, y: number, data: TaskData = {}): void => {
+      this.createTask(type, x, y, { priority: 0, data })
+      tasksCreated++
+    }
+    const pasture = this.map.zones.filter((z) => z.kind === 'pasture')
+    const zone = pasture.length ? this.rng.pick(pasture) : this.map.zones[ZONE_PATIO]
+    const center = this.map.zoneCenter(zone.id)
+
+    switch (chosen) {
+      case 'terremoto': {
+        lossValue += this.damageInventory(0.12)
+        lossValue += this.damageEquipment(['tractor', 'bomba', 'ordenadora'], severity)
+        lossValue += this.damageStructure(severity)
+        this.damageFence(zone.id, 3)
+        createTask('reparar_cerca', center.x, center.y, { zoneId: zone.id })
+        createTask('reparar_equipo', center.x, center.y, {
+          equipmentId: this.equipment.get('tractor').id,
+        })
+        break
+      }
+      case 'inundacion': {
+        this.floodDays = Math.max(this.floodDays, 6)
+        this.weather.kind = 'tormenta'
+        lossValue += this.damageInventory(0.18)
+        this.damageCrop(ZONE_PARCELA, 0.25)
+        for (let i = 0; i < this.map.n; i++) {
+          const k = this.map.kind[i]
+          if (k === T.Road || k === T.Dirt || k === T.Pasture) {
+            this.map.mud[i] = Math.min(1, this.map.mud[i] + 0.35)
+            this.map.moisture[i] = Math.min(1, this.map.moisture[i] + 0.25)
+          }
+        }
+        createTask('drenar', center.x, center.y, { zoneId: zone.id })
+        createTask('reparar_cerca', center.x, center.y, { zoneId: zone.id })
+        break
+      }
+      case 'tsunami': {
+        this.floodDays = Math.max(this.floodDays, 9)
+        this.weather.kind = 'tormenta'
+        lossValue += this.damageInventory(0.42)
+        const animals = this.loseAnimals(Math.min(3, this.cows().length))
+        animalsLost += animals.animals
+        lossValue += animals.value
+        this.damageCrop(ZONE_PARCELA, 0.55)
+        this.damageStructure(severity)
+        for (let i = 0; i < this.map.n; i++) {
+          const k = this.map.kind[i]
+          if (k === T.Road || k === T.Dirt) this.map.mud[i] = 1
+        }
+        createTask('drenar', center.x, center.y, { zoneId: zone.id })
+        createTask('reparar_cerca', center.x, center.y, { zoneId: zone.id })
+        createTask('drenar', center.x + 2, center.y, { zoneId: zone.id })
+        break
+      }
+      case 'huracan': {
+        this.floodDays = Math.max(this.floodDays, 4)
+        this.weather.kind = 'tormenta'
+        lossValue += this.damageInventory(0.14)
+        lossValue += this.damageEquipment(['camion', 'picadora', 'bomba'], severity)
+        lossValue += this.damageStructure(severity)
+        this.damageFence(zone.id, 4)
+        this.damageCrop(ZONE_PARCELA, 0.3)
+        createTask('reparar_cerca', center.x, center.y, { zoneId: zone.id })
+        createTask('reparar_equipo', center.x, center.y, { equipmentId: this.equipment.get('camion').id })
+        break
+      }
+      case 'zombis': {
+        for (const worker of this.workers) {
+          worker.morale = clamp(worker.morale - 14, 0, 100)
+          worker.energy = clamp(worker.energy - 28, 0, 100)
+        }
+        lossValue += this.damageInventory(0.1)
+        const animals = this.loseAnimals(1)
+        animalsLost += animals.animals
+        lossValue += animals.value
+        createTask('patrullar', center.x, center.y, { zoneId: zone.id })
+        createTask('patrullar', center.x + 2, center.y, { zoneId: zone.id })
+        this.changeMorale(-8)
+        break
+      }
+      case 'extraterrestres': {
+        const cows = this.loseAnimals(Math.min(3, this.cows().length))
+        animalsLost += cows.animals
+        lossValue += cows.value
+        this.damageCrop(ZONE_PARCELA, 0.18)
+        createTask('patrullar', center.x, center.y, { zoneId: zone.id })
+        createTask('reparar_cerca', center.x, center.y, { zoneId: zone.id })
+        this.changeMorale(-5)
+        break
+      }
+      case 'dragon': {
+        const spot = { x: center.x, y: center.y }
+        this.startFire(spot.x, spot.y)
+        lossValue += this.damageInventory(0.2)
+        lossValue += this.damageEquipment(['tractor', 'camion'], severity)
+        const cows = this.loseAnimals(2)
+        animalsLost += cows.animals
+        lossValue += cows.value
+        this.damageFence(zone.id, 3)
+        createTask('incendio', spot.x, spot.y, { radius: 4 })
+        createTask('reparar_cerca', center.x, center.y, { zoneId: zone.id })
+        this.changeMorale(-10)
+        break
+      }
+    }
+
+    if (lossValue > 0) {
+      this.stats.wasteValue += lossValue
+      this.stats.catastropheLoss += lossValue
+    }
+    this.stats.animalsLost += animalsLost
+    this.stats.incidents++
+    this.stats.catastrophes++
+
+    const catastrophe: Catastrophe = {
+      id: this.nextId++,
+      kind: chosen,
+      title: info.label,
+      detail: info.detail,
+      day: this.day,
+      exercise: this.exercise,
+      lossValue: round2(lossValue),
+      animalsLost,
+      tasksCreated,
+    }
+    this.catastrophes.push(catastrophe)
+    this.addLog('bad', `${info.icon} ${info.label}: pérdidas por ${formatMoney(lossValue)}${animalsLost ? ` y ${animalsLost} animal(es)` : ''}.`)
+    this.toast(`${info.icon} ¡${info.label}!`, 'bad')
+    this.recordDecision(
+      `Catástrofe: ${info.label}`,
+      `${info.detail} Pérdida estimada ${formatMoney(lossValue)}; ${animalsLost} animal(es) perdido(s) y ${tasksCreated} tarea(s) de respuesta.`,
+      -lossValue,
+      -5,
+      1,
+      'bad',
+    )
+    return catastrophe
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Cierre y reporte                                                    */
   /* ------------------------------------------------------------------ */
 
@@ -3949,11 +4836,15 @@ export class Game {
     const grade = score >= 2400 ? 'A' : score >= 1900 ? 'B' : score >= 1400 ? 'C' : 'D'
 
     const notes: string[] = []
-    if (victory) notes.push('Completaste los 30 días de la campaña.')
-    notes.push(`Merma acumulada por vencimientos y pérdidas: $${this.stats.wasteValue.toFixed(0)} (${wastePct.toFixed(1)}% del gasto).`)
+    if (victory) {
+      notes.push(`Completaste ${this.totalExercises} ejercicios fiscales de ${FISCAL_DAYS} días cada uno.`)
+    } else if (this.closedExercises.length) {
+      notes.push(`La partida terminó en el ejercicio ${this.exercise}; se cerraron ${this.closedExercises.length} ejercicio(s).`)
+    }
+    notes.push(`Merma acumulada por vencimientos, pérdidas y catástrofes: $${this.stats.wasteValue.toFixed(0)} (${wastePct.toFixed(1)}% del gasto).`)
     if (wastePct < 1 && this.stats.wasteValue < 80) notes.push('Merma contenida: buen control de inventarios y logística.')
     if (this.payrollDue) notes.push('Quedó una nómina pendiente: la moral del equipo se resintió.')
-    if (this.stats.payrollLate > 0) notes.push(`La nómina acumuló ${this.stats.payrollLate} día(s) de atraso durante la campaña.`)
+    if (this.stats.payrollLate > 0) notes.push(`La nómina acumuló ${this.stats.payrollLate} día(s) de atraso durante la partida.`)
     const broken = this.equipment.brokenList()
     if (broken.length) notes.push(`Equipos fuera de servicio al cierre: ${broken.map((e) => e.name).join(', ')}.`)
     if (this.stats.milkLost > 1) notes.push(`Se perdieron ${this.stats.milkLost.toFixed(0)} L de leche por logística.`)
@@ -3967,17 +4858,25 @@ export class Game {
     if (this.stats.loansTaken > 0) notes.push(`Usaste ${this.stats.loansTaken} préstamo(s); intereses y recargos: ${formatMoney(this.stats.loanInterest)}.`)
     if (this.stats.tradesDone > 0) notes.push(`${this.stats.tradesDone} trueque(s) locales ahorraron ${formatMoney(this.stats.tradeSavings)} frente al pueblo.`)
     notes.push(`Relación vecinal final: ${this.neighborRelation.toFixed(0)}/100; regalos recibidos: ${this.stats.relationGifts}.`)
-    if (this.stats.exhaustions > 0) notes.push(`${this.stats.exhaustions} agotamiento(s): hubo que retirar personal a descansar en plena campaña.`)
+    if (this.stats.exhaustions > 0) notes.push(`${this.stats.exhaustions} agotamiento(s): hubo que retirar personal a descansar durante el ejercicio.`)
     if (this.stats.mealsServed > 0) {
       const boughtShare = this.stats.mealsPaid / this.stats.mealsServed
       notes.push(`Se sirvieron ${this.stats.mealsServed} ración(es); ${this.stats.mealsPaid} se compraron fuera (${Math.round(boughtShare * 100)}%).`)
       if (boughtShare > 0.5) notes.push('La despensa no cubrió la alimentación del equipo: comprar verdura o pescado a tiempo habría reducido costos.')
     }
     if (this.stats.taskFailures > 0) notes.push(`${this.stats.taskFailures} tarea(s) fallaron y debieron repetirse: habilidad, energía y hambre afectaron el resultado.`)
+    if (this.stats.catastrophes > 0) {
+      notes.push(`Sobreviviste ${this.stats.catastrophes} catástrofe(s) con pérdidas por ${formatMoney(this.stats.catastropheLoss)}.`)
+    }
+    if (this.stats.decorations + this.stats.cheques + this.stats.vales > 0) {
+      notes.push(
+        `Evaluaciones de la junta: ${this.stats.decorations} condecoración(es), ${this.stats.cheques} cheque(s) y ${this.stats.vales} vale(s).`,
+      )
+    }
 
     const report: GameReport = {
       victory,
-      title: victory ? 'Campaña completada' : 'Gestión terminada',
+      title: victory ? 'Partida completada' : 'Gestión terminada',
       reason,
       day: this.day,
       cash: this.finance.cash,
@@ -3987,6 +4886,10 @@ export class Game {
       morale,
       notes,
       history: [...this.dayHistory],
+      exercise: this.exercise,
+      totalExercises: this.totalExercises,
+      closedExercises: this.closedExercises,
+      finalVerdict: this.lastClose?.closed.verdict ?? this.closedExercises.at(-1)?.verdict ?? null,
     }
     this.addLog(victory ? 'good' : 'bad', `${reason}. Puntaje: ${score} (${grade}).`)
     this.onGameOver?.(report)

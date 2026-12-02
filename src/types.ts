@@ -113,6 +113,28 @@ export interface Learning {
 
 export type DangerKind = 'tigre' | 'cuatreros' | 'serpiente'
 
+/** Catástrofes que pueden golpear la UPA durante un ejercicio fiscal. */
+export type CatastropheKind =
+  | 'terremoto'
+  | 'inundacion'
+  | 'tsunami'
+  | 'huracan'
+  | 'zombis'
+  | 'extraterrestres'
+  | 'dragon'
+
+export interface Catastrophe {
+  id: number
+  kind: CatastropheKind
+  title: string
+  detail: string
+  day: number
+  exercise: number
+  lossValue: number
+  animalsLost: number
+  tasksCreated: number
+}
+
 export interface Danger {
   id: number
   kind: DangerKind
@@ -401,12 +423,16 @@ export type LedgerCategory =
   | 'comercio'
   | 'relacion'
   | 'merma'
+  | 'cierre'
+  | 'catastrofe'
+  | 'evaluacion'
   | 'otro'
 
 export type AccountId =
   | 'caja'
   | 'inventario'
   | 'activos'
+  | 'cuentas_por_cobrar'
   | 'ingresos_operativos'
   | 'ingresos_misiones'
   | 'otros_ingresos'
@@ -417,6 +443,8 @@ export type AccountId =
   | 'prestamos'
   | 'cuentas_por_pagar'
   | 'patrimonio'
+  | 'resultados'
+  | 'ganancias_perdidas'
 
 /** Una línea de asiento: cargo (débito) o abono (crédito). */
 export interface LedgerLine {
@@ -436,6 +464,66 @@ export interface FinanceEntry {
   kind: 'income' | 'expense' | 'neutral'
   category: LedgerCategory
   lines: LedgerLine[]
+}
+
+/** Sumas y saldo de una cuenta en el libro mayor. */
+export interface AccountBalance {
+  account: AccountId
+  debit: number
+  credit: number
+  balance: number
+}
+
+/** Radiografía financiera de la UPA al cierre del ejercicio. */
+export interface FinancialIndicators {
+  totalAssets: number
+  totalLiabilities: number
+  totalEquity: number
+  currentAssets: number
+  inventory: number
+  cash: number
+  currentLiabilities: number
+  workingCapital: number
+  currentRatio: number
+  acidTest: number
+  debtRatio: number
+  solvency: number
+  revenue: number
+  expenses: number
+  netIncome: number
+  netMargin: number
+  roa: number
+  roe: number
+  status: 'solvente' | 'ajustada' | 'endeudada'
+}
+
+export type AdministratorAward = 'condecoracion' | 'cheque' | 'vale'
+
+export interface AdministratorVerdict {
+  score: number
+  award: AdministratorAward
+  title: string
+  message: string
+  amount: number
+  icon: string
+  notes: string[]
+}
+
+/** Libro cerrado de un ejercicio: se conserva completo para consulta y evaluación. */
+export interface ClosedExercise {
+  exercise: number
+  startDay: number
+  endDay: number
+  entries: FinanceEntry[]
+  balances: AccountBalance[]
+  indicators: FinancialIndicators
+  verdict: AdministratorVerdict
+  netIncome: number
+  revenue: number
+  expenses: number
+  history: DayStats[]
+  catastrophes: Catastrophe[]
+  stats: Record<string, number>
 }
 
 export type WeatherKind =

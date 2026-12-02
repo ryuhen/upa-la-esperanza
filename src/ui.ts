@@ -1,9 +1,9 @@
 import {
-  CAMPAIGN_DAYS,
   CONUCO_DISCOUNT,
   CONUCO_GROWTH_DAYS,
   CROP_INFO,
   DIET_INFO,
+  FISCAL_DAYS,
   ITEMS,
   LENDER_INFO,
   MATERIAL_DURABILITY,
@@ -22,13 +22,18 @@ import {
   type ItemId,
 } from './config'
 import { formatClock, formatMoney, formatNumber } from './core'
-import type { Game, GameReport } from './game'
+import type { ExerciseCloseResult, Game, GameReport } from './game'
 import type { Renderer } from './render'
 import { ACCOUNT_LABELS, LEDGER_CATEGORY_LABELS, WEATHER_ICON, WEATHER_LABEL } from './systems'
 import type {
+  AccountBalance,
+  AdministratorVerdict,
+  ClosedExercise,
   CropKind,
   DecisionRecord,
   DietKey,
+  FinanceEntry,
+  FinancialIndicators,
   LenderId,
   LogKind,
   MissionMetric,
@@ -102,6 +107,13 @@ const esc = (v: unknown): string =>
   })
 const money = (n: number): string => formatMoney(n)
 const pct = (v: number): number => Math.round(clamp01(v) * 100)
+const ratioText = (v: number): string => (v >= 90 ? '∞' : v.toFixed(2))
+
+const STATUS_LABEL: Record<FinancialIndicators['status'], string> = {
+  solvente: 'Solvente',
+  ajustada: 'Ajustada',
+  endeudada: 'Endeudada',
+}
 
 const qualificationLabel = (q: Qualification | null): string =>
   q ? QUALIFICATION_INFO[q].label : 'Sin cualificación especial'
@@ -512,8 +524,8 @@ export class HUD {
     const seasonShort = weather.season === 0 ? 'Seca' : 'Lluviosa'
     const forecast = `${WEATHER_ICON[weather.forecast]} ${WEATHER_LABEL[weather.forecast]}`
 
-    this.setText('st-day', `${Math.min(g.day, CAMPAIGN_DAYS)} / ${CAMPAIGN_DAYS}`)
-    this.setText('st-clock', formatClock(g.dayTime))
+    this.setText('st-day', `E${g.exercise}/${g.totalExercises}`)
+    this.setText('st-clock', `Día ${g.day}/${FISCAL_DAYS} · ${formatClock(g.dayTime)}`)
     this.setText('st-season', seasonShort)
     this.setText('st-season-sub', `Intensidad ${g.seasonIntensityLabel}`)
     this.setText('st-weather', `${WEATHER_ICON[weather.kind]} ${WEATHER_LABEL[weather.kind]}`)
@@ -536,11 +548,11 @@ export class HUD {
     ambientStat?.classList.toggle('due', g.weedPressure > 0.55 || g.snakeRisk > 0.2)
 
     if (g.payrollDue) {
-      this.setText('st-payroll', 'Pendiente')
-      this.setText('st-payroll-note', `${money(g.payrollTotal())} · desde día ${g.nextPayrollDay}`)
+      this.setText('st-payroll', 'Nómina debida')
+      this.setText('st-payroll-note', `${money(g.payrollTotal())} · desde D${g.nextPayrollDay}`)
     } else {
-      this.setText('st-payroll', `Día ${g.nextPayrollDay}`)
-      this.setText('st-payroll-note', `${money(g.payrollTotal())} · ${Math.max(0, g.nextPayrollDay - g.day)} días`)
+      this.setText('st-payroll', `Nómina D${g.nextPayrollDay}`)
+      this.setText('st-payroll-note', `${money(g.payrollTotal())} · cierre D${FISCAL_DAYS}`)
     }
     this.payrollStat?.classList.toggle('due', g.payrollDue)
   }
@@ -582,7 +594,7 @@ export class HUD {
 
   private showDayBanner(): void {
     const g = this.game
-    const text = `Día ${Math.min(g.day, CAMPAIGN_DAYS)} · ${g.seasonLabel} · ${WEATHER_ICON[g.weather.kind]} ${WEATHER_LABEL[g.weather.kind]}`
+    const text = `Ejercicio ${g.exercise}/${g.totalExercises} · Día ${g.day}/${FISCAL_DAYS} · ${g.seasonLabel} · ${WEATHER_ICON[g.weather.kind]} ${WEATHER_LABEL[g.weather.kind]}`
     this.dayBanner.textContent = text
     this.dayBanner.classList.add('show')
     if (this.bannerTimer !== undefined) window.clearTimeout(this.bannerTimer)
@@ -763,14 +775,173 @@ export class HUD {
       .join('')}</div>`
   }
 
+  /**
+   * Libro diario con columnas Debe/Haber. Cada asiento muestra sus líneas de
+   * cargo y abono para hacer visible el método de partida doble.
+   */
+  private journalTable(entries: FinanceEntry[], limit = 60, emptyText = 'Todavía no hay asientos registrados.'): string {
+    const shown = entries.slice(-limit)
+    if (!shown.length) return `<div class="empty">${esc(emptyText)}</div>`
+    const rows = shown
+      .map((entry) => {
+        const debit = entry.lines.reduce((sum, l) => sum + l.debit, 0)
+        const credit = entry.lines.reduce((sum, l) => sum + l.credit, 0)
+        const lines = entry.lines
+          .map(
+            (line, i) => `
+            <tr class="journal-line ${i === entry.lines.length - 1 ? 'last' : ''}">
+              <td></td>
+              <td class="journal-account"><span class="journal-arrow">↳</span>${esc(ACCOUNT_LABELS[line.account])}</td>
+              <td class="num debit">${line.debit > 0 ? money(line.debit) : ''}</td>
+              <td class="num credit">${line.credit > 0 ? money(line.credit) : ''}</td>
+            </tr>`,
+          )
+          .join('')
+        const cash =
+          entry.amount === 0
+            ? 'Sin movimiento de caja'
+            : `Caja ${entry.amount > 0 ? '+' : '−'}${money(Math.abs(entry.amount))}`
+        return `
+          <tr class="journal-entry">
+            <td class="journal-date">D${entry.day}<span>${formatClock(entry.time)}</span></td>
+            <td class="journal-concept">
+              <strong>#${entry.id} · ${esc(entry.concept)}</strong>
+              <span>${esc(LEDGER_CATEGORY_LABELS[entry.category])} · ${esc(cash)} · Debe ${money(debit)} / Haber ${money(credit)}</span>
+              ${entry.detail ? `<em>${esc(entry.detail)}</em>` : ''}
+            </td>
+            <td class="num"></td>
+            <td class="num"></td>
+          </tr>
+          ${lines}`
+      })
+      .join('')
+    return `
+      <div class="ledger-table-wrap">
+        <table class="ledger-table journal-table">
+          <thead><tr><th>Fecha</th><th>Concepto y cuenta</th><th class="num debit">Debe</th><th class="num credit">Haber</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <p class="tiny muted" style="margin:7px 0 0">Se muestran los últimos ${Math.min(limit, entries.length)} asientos. Cada asiento cuadra: la suma del Debe iguala la del Haber.</p>
+    `
+  }
+
+  private accountTable(balances: AccountBalance[]): string {
+    return `
+      <div class="ledger-table-wrap">
+        <table class="ledger-table">
+          <thead><tr><th>Cuenta</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>
+          <tbody>
+            ${
+              balances.length
+                ? balances
+                    .map(
+                      (b) =>
+                        `<tr><td>${esc(ACCOUNT_LABELS[b.account])}</td><td class="num">${money(b.debit)}</td><td class="num">${money(b.credit)}</td><td class="num ${b.balance < 0 ? 'neg' : ''}">${money(b.balance)}</td></tr>`,
+                    )
+                    .join('')
+                : '<tr><td colspan="4">Sin cuentas con movimiento.</td></tr>'
+            }
+          </tbody>
+        </table>
+      </div>`
+  }
+
+  private financialCards(i: FinancialIndicators): string {
+    const card = (label: string, value: string, note: string, tone = ''): string =>
+      `<div class="finance-item ${tone}"><span>${esc(label)}</span><b>${esc(value)}</b><small>${esc(note)}</small></div>`
+    return `
+      <div class="finance-grid">
+        ${card('Activo total', money(i.totalAssets), `Caja ${money(i.cash)} · Inventario ${money(i.inventory)}`)}
+        ${card('Pasivo total', money(i.totalLiabilities), `Cuentas por pagar y préstamos`, i.totalLiabilities > 0 ? 'warn' : 'good')}
+        ${card('Patrimonio', money(i.totalEquity), 'Capital + utilidades acumuladas', i.totalEquity >= 0 ? 'good' : 'bad')}
+        ${card('Capital de trabajo', money(i.workingCapital), `Activo corriente ${money(i.currentAssets)}`, i.workingCapital >= 0 ? 'good' : 'bad')}
+        ${card('Liquidez corriente', ratioText(i.currentRatio), 'Activo corriente / pasivo corriente', i.currentRatio >= 1 ? 'good' : 'warn')}
+        ${card('Prueba ácida', ratioText(i.acidTest), '(Caja + cobros) / pasivo corriente', i.acidTest >= 1 ? 'good' : i.acidTest >= 0.7 ? 'warn' : 'bad')}
+        ${card('Endeudamiento', pct(i.debtRatio) + '%', 'Pasivo / activo total', i.debtRatio <= 0.65 ? 'good' : i.debtRatio <= 0.85 ? 'warn' : 'bad')}
+        ${card('Solvencia', ratioText(i.solvency), 'Activo total / pasivo total', i.solvency >= 1.3 ? 'good' : 'warn')}
+        ${card('Ingresos', money(i.revenue), 'Ingresos del ejercicio')}
+        ${card('Gastos', money(i.expenses), 'Gastos, mermas y pérdidas', 'warn')}
+        ${card('Resultado neto', money(i.netIncome), i.netIncome >= 0 ? 'Utilidad del ejercicio' : 'Pérdida del ejercicio', i.netIncome >= 0 ? 'good' : 'bad')}
+        ${card('Margen neto', pct(i.netMargin) + '%', 'Resultado / ingresos', i.netMargin >= 0 ? 'good' : 'bad')}
+        ${card('ROA', pct(i.roa) + '%', 'Resultado / activo total', i.roa >= 0 ? 'good' : 'bad')}
+        ${card('ROE', pct(i.roe) + '%', 'Resultado / patrimonio', i.roe >= 0 ? 'good' : 'bad')}
+        ${card('Estado', STATUS_LABEL[i.status], 'Lectura integral de los indicadores', i.status === 'solvente' ? 'good' : i.status === 'endeudada' ? 'bad' : 'warn')}
+      </div>
+    `
+  }
+
+  private verdictCard(verdict: AdministratorVerdict): string {
+    const tone = verdict.award === 'condecoracion' ? 'good' : verdict.award === 'cheque' ? 'warn' : 'bad'
+    return `
+      <div class="verdict-card ${tone}">
+        <div class="verdict-icon" aria-hidden="true">${esc(verdict.icon)}</div>
+        <div class="verdict-copy">
+          <div class="verdict-kicker">Evaluación del administrador · ${verdict.score}/100</div>
+          <h3>${esc(verdict.title)}</h3>
+          <p>${esc(verdict.message)}</p>
+          <ul>${verdict.notes.map((note) => `<li>${esc(note)}</li>`).join('')}</ul>
+        </div>
+        <div class="verdict-amount"><span>${verdict.award === 'vale' ? 'Vale por' : 'Beneficio'}</span><b>${money(verdict.amount)}</b></div>
+      </div>
+    `
+  }
+
+  private closedExerciseCard(closed: ClosedExercise): string {
+    const cats = closed.catastrophes
+      .map(
+        (c) =>
+          `<li><strong>Día ${c.day}:</strong> ${esc(c.title)} · ${money(c.lossValue)} en pérdidas · ${c.animalsLost} animal(es) · ${c.tasksCreated} tarea(s) de respuesta.</li>`,
+      )
+      .join('')
+    return `
+      <details class="archive-card">
+        <summary>
+          <span>Ejercicio ${closed.exercise}</span>
+          <strong>${money(closed.netIncome)}</strong>
+          <span class="req-chip">${esc(STATUS_LABEL[closed.indicators.status])}</span>
+          <span class="req-chip">${esc(closed.verdict.icon)} ${esc(closed.verdict.title)}</span>
+        </summary>
+        <div class="archive-body">
+          <div class="kpi-grid">
+            <div class="kpi"><span class="kpi-label">Ingresos</span><span class="kpi-value">${money(closed.revenue)}</span></div>
+            <div class="kpi"><span class="kpi-label">Gastos</span><span class="kpi-value">${money(closed.expenses)}</span></div>
+            <div class="kpi ${closed.netIncome >= 0 ? 'good' : 'bad'}"><span class="kpi-label">Resultado</span><span class="kpi-value">${money(closed.netIncome)}</span></div>
+            <div class="kpi ${closed.indicators.acidTest >= 1 ? 'good' : 'warn'}"><span class="kpi-label">Prueba ácida</span><span class="kpi-value">${ratioText(closed.indicators.acidTest)}</span></div>
+            <div class="kpi"><span class="kpi-label">Deuda / activo</span><span class="kpi-value">${pct(closed.indicators.debtRatio)}%</span></div>
+            <div class="kpi"><span class="kpi-label">Catástrofes</span><span class="kpi-value">${closed.catastrophes.length}</span></div>
+          </div>
+          ${this.verdictCard(closed.verdict)}
+          ${this.financialCards(closed.indicators)}
+          <div class="card-title" style="margin-top:12px">Estado de resultados y balance</div>
+          ${this.accountTable(closed.balances)}
+          ${
+            cats
+              ? `<div class="card-title" style="margin-top:12px">Catástrofes del ejercicio</div><ul class="report-notes">${cats}</ul>`
+              : '<p class="tiny muted" style="margin-top:10px">Este ejercicio terminó sin catástrofes.</p>'
+          }
+          <div class="card-title" style="margin-top:12px">Libro diario archivado</div>
+          ${this.journalTable(closed.entries, 40, 'No hay asientos archivados.')}
+        </div>
+      </details>
+    `
+  }
+
   private panelResumen(): string {
     const g = this.game
     const cows = g.cows().length
     const broken = g.equipment.brokenList().length
     const avg = g.avgMorale()
     const expiring = this.expiringItems()
-    const day = Math.min(g.day, CAMPAIGN_DAYS)
-    const progress = clamp01(day / CAMPAIGN_DAYS) * 100
+    const day = g.day
+    const progress = clamp01(day / FISCAL_DAYS) * 100
+    const campaignProgress =
+      ((g.closedExercises.length + clamp01((day - 1) / FISCAL_DAYS)) / Math.max(1, g.totalExercises)) * 100
+    const snapshot = g.financialSnapshot()
+    const indicators = snapshot.indicators
+    const catastrophe = g.nextCatastropheKind && g.nextCatastropheDay > 0
+      ? `Riesgo de catástrofe programada: día ${g.nextCatastropheDay}`
+      : 'Sin catástrofe programada en este ejercicio'
     const alerts = this.buildAlerts(expiring)
 
     const objective = (ok: boolean, text: string, critical = false): string =>
@@ -782,7 +953,7 @@ export class HUD {
     const trainingNote = g.day - g.lastTrainingDay >= 4 ? '$140 · +5 habilidad' : `Disponible el día ${g.lastTrainingDay + 4}`
 
     return `
-      ${this.head('Resumen de gestión', `Día ${day} de ${CAMPAIGN_DAYS} · ${g.seasonLabel}`, g.payrollDue ? 'Nómina pendiente' : 'Al día', g.payrollDue ? 'danger' : '')}
+      ${this.head('Resumen de gestión', `Ejercicio ${g.exercise}/${g.totalExercises} · Día ${day} de ${FISCAL_DAYS} · ${g.seasonLabel}`, g.payrollDue ? 'Nómina pendiente' : 'Al día', g.payrollDue ? 'danger' : '')}
 
       <div class="kpi-grid">
         <div class="kpi ${g.finance.cash < 0 ? 'bad' : 'good'}">
@@ -808,7 +979,7 @@ export class HUD {
         <div class="kpi ${g.incidentsToday > 0 ? 'warn' : ''}">
           <span class="kpi-label">Incidentes</span>
           <span class="kpi-value">${g.incidentsToday}</span>
-          <span class="kpi-sub">${g.stats.incidents} en campaña</span>
+          <span class="kpi-sub">${g.stats.incidents} en la partida · ${g.stats.catastrophes} catástrofe(s)</span>
         </div>
         <div class="kpi">
           <span class="kpi-label">Inventario</span>
@@ -818,15 +989,39 @@ export class HUD {
       </div>
 
       <section class="card">
-        <div class="card-title">Progreso de la campaña <span class="mini">${day}/${CAMPAIGN_DAYS} días</span></div>
-        <div class="progress-row"><span>Cumplir los 30 días con la UPA en pie</span><strong>${pct(progress / 100)}%</strong></div>
+        <div class="card-title">Progreso del ejercicio fiscal <span class="mini">${day}/${FISCAL_DAYS} días</span></div>
+        <div class="progress-row"><span>Cerrar el ejercicio ${g.exercise} con la UPA en pie</span><strong>${pct(progress / 100)}%</strong></div>
         <div class="meter gold"><span style="width:${progress}%"></span></div>
+        <div class="progress-row" style="margin-top:7px"><span>Partida completa (${g.closedExercises.length}/${g.totalExercises} ejercicios cerrados)</span><strong>${pct(campaignProgress / 100)}%</strong></div>
+        <div class="meter blue"><span style="width:${campaignProgress}%"></span></div>
+        <p class="tiny muted" style="margin:7px 0 0">${esc(catastrophe)}. El libro se cierra y se evalúa automáticamente al llegar al día ${FISCAL_DAYS}.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Radiografía financiera <span class="mini">en vivo</span></div>
+        <div class="kpi-grid">
+          <div class="kpi ${indicators.acidTest >= 1 ? 'good' : indicators.acidTest < 0.7 ? 'bad' : 'warn'}">
+            <span class="kpi-label">Prueba ácida</span>
+            <span class="kpi-value">${ratioText(indicators.acidTest)}</span>
+            <span class="kpi-sub">Sin contar inventario</span>
+          </div>
+          <div class="kpi ${indicators.workingCapital >= 0 ? 'good' : 'bad'}">
+            <span class="kpi-label">Capital de trabajo</span>
+            <span class="kpi-value">${money(indicators.workingCapital)}</span>
+            <span class="kpi-sub">Corriente ${ratioText(indicators.currentRatio)}</span>
+          </div>
+          <div class="kpi ${indicators.status === 'solvente' ? 'good' : indicators.status === 'endeudada' ? 'bad' : 'warn'}">
+            <span class="kpi-label">Situación</span>
+            <span class="kpi-value">${STATUS_LABEL[indicators.status]}</span>
+            <span class="kpi-sub">Deuda ${pct(indicators.debtRatio)}% · Solvencia ${ratioText(indicators.solvency)}</span>
+          </div>
+        </div>
       </section>
 
       <section class="card">
         <div class="card-title">Objetivos de gestión</div>
         <ul class="checklist">
-          ${objective(day >= CAMPAIGN_DAYS && g.over && (this.lastReport?.victory ?? false), `Completar la campaña de ${CAMPAIGN_DAYS} días`)}
+          ${objective(g.exercise >= g.totalExercises && g.over && (this.lastReport?.victory ?? false), `Completar ${g.totalExercises} ejercicios de ${FISCAL_DAYS} días`)}
           ${objective(!g.payrollDue, 'Mantener la nómina al día', g.payrollDue)}
           ${objective(g.finance.cash >= 0, 'Conservar la caja en positivo', g.finance.cash < 0)}
           ${objective(cows >= 10, `Rebaño bovino de al menos 10 cabezas (${cows})`)}
@@ -1165,7 +1360,7 @@ export class HUD {
         <span>${amenazas ? 'Las amenazas requieren un especialista concreto; la oferta de contratación aparece cuando el peligro surge.' : 'Sin amenazas activas. Las misiones se renuevan cada pocos días y suman ingresos o penalidades según el plazo.'}</span>
       </div>
       <section class="card tight">
-        <div class="card-title">Resumen de campaña <span class="mini">${g.stats.missionsDone} cumplidas · ${g.stats.missionsFailed} fallidas</span></div>
+        <div class="card-title">Resumen de misiones <span class="mini">${g.stats.missionsDone} cumplidas · ${g.stats.missionsFailed} fallidas</span></div>
         <div class="progress-row"><span>Amenazas resueltas</span><strong>${g.stats.dangersResolved}</strong></div>
         <div class="progress-row"><span>Amenazas fallidas</span><strong>${g.stats.dangersFailed}</strong></div>
         <div class="progress-row"><span>Ingreso por misiones</span><strong style="color:var(--green)">+${money(g.stats.missionReward)}</strong></div>
@@ -1772,68 +1967,72 @@ export class HUD {
 
   private panelLibros(): string {
     const g = this.game
-    const entries = [...g.finance.entries].slice(-40).reverse()
-    const balances = g.finance.accountBalances()
+    const snapshot = g.financialSnapshot()
+    const entries = g.finance.entries
+    const balances = snapshot.balances
     const totalDebit = g.finance.totalDebits()
     const totalCredit = g.finance.totalCredits()
     const balanced = Math.abs(totalDebit - totalCredit) < 0.01
-
-    const journal = entries
-      .map((entry) => {
-        const lines = entry.lines
-          .map(
-            (line) =>
-              `<div class="ledger-line"><span>${line.debit > 0 ? 'Debe' : 'Haber'} · ${esc(ACCOUNT_LABELS[line.account])}</span><b>${money(line.debit > 0 ? line.debit : line.credit)}</b></div>`,
-          )
-          .join('')
-        return `<article class="ledger-entry">
-          <div class="ledger-top"><strong>#${entry.id} · ${esc(entry.concept)}</strong><span>D${entry.day} ${formatClock(entry.time)}</span></div>
-          <div class="ledger-meta">
-            <span class="req-chip">${esc(LEDGER_CATEGORY_LABELS[entry.category])}</span>
-            ${entry.amount !== 0 ? `<span class="ledger-cash ${entry.amount > 0 ? 'ok' : 'warn'}">Caja ${entry.amount > 0 ? '+' : ''}${money(entry.amount)}</span>` : '<span class="ledger-cash">Sin efecto en caja</span>'}
-          </div>
-          ${entry.detail ? `<p class="tiny muted" style="margin:4px 0">${esc(entry.detail)}</p>` : ''}
-          <div class="ledger-lines">${lines}</div>
-        </article>`
-      })
-      .join('')
-
-    const mayorRows = balances
-      .map(
-        (b) =>
-          `<tr><td>${esc(ACCOUNT_LABELS[b.account])}</td><td class="num">${money(b.debit)}</td><td class="num">${money(b.credit)}</td><td class="num ${b.balance < 0 ? 'neg' : ''}">${money(b.balance)}</td></tr>`,
-      )
-      .join('')
+    const archived = [...g.closedExercises].reverse()
 
     return `
-      ${this.head('Libros contables', 'Partida doble: cada hecho económico deja cargo y abono', `${g.finance.entries.length} asientos`, balanced ? '' : 'danger')}
+      ${this.head(
+        'Libros contables',
+        `Cuaderno de partida doble · Ejercicio ${g.exercise}/${g.totalExercises} · Día ${g.day}/${FISCAL_DAYS}`,
+        `${entries.length} asientos`,
+        balanced ? '' : 'danger',
+      )}
       <div class="alert ${balanced ? 'good' : ''}" style="margin-bottom:10px">
         <span class="alert-icon">${balanced ? '✓' : '⚠'}</span>
-        <span>${balanced ? 'Los libros cuadran: el total de cargos es igual al total de abonos.' : 'Los libros no cuadran: revisa los asientos antes de continuar.'}</span>
+        <span>${
+          balanced
+            ? 'Los libros cuadran: el total del Debe es igual al total del Haber.'
+            : 'Los libros no cuadran: revisa los asientos antes de continuar.'
+        }</span>
       </div>
+
       <section class="card tight">
         <div class="card-title">Balance de comprobación <span class="mini">${balanced ? 'cuadrado' : 'descuadrado'}</span></div>
-        <div class="progress-row"><span>Total cargos (débitos)</span><strong>${money(totalDebit)}</strong></div>
-        <div class="progress-row"><span>Total abonos (créditos)</span><strong>${money(totalCredit)}</strong></div>
+        <div class="progress-row"><span>Total del Debe</span><strong>${money(totalDebit)}</strong></div>
+        <div class="progress-row"><span>Total del Haber</span><strong>${money(totalCredit)}</strong></div>
         <div class="progress-row"><span>Diferencia</span><strong style="color:${balanced ? 'var(--green)' : 'var(--red)'}">${money(totalDebit - totalCredit)}</strong></div>
-        <div class="progress-row"><span>Caja actual</span><strong>${money(g.finance.cash)}</strong></div>
-        <div class="progress-row"><span>Valor del inventario</span><strong>${money(g.inventory.value())}</strong></div>
+        <div class="progress-row"><span>Caja del ejercicio</span><strong>${money(g.finance.cash)}</strong></div>
+        <div class="progress-row"><span>Ingresos / Gastos contables</span><strong>${money(snapshot.revenue)} / ${money(snapshot.expenses)}</strong></div>
       </section>
 
       <section class="card">
-        <div class="card-title">Libro diario <span class="mini">últimos 40 asientos, más reciente primero</span></div>
-        ${journal || '<div class="empty">Todavía no hay asientos registrados.</div>'}
+        <div class="card-title">Estado de resultados <span class="mini">ejercicio en curso</span></div>
+        <div class="kpi-grid">
+          <div class="kpi"><span class="kpi-label">Ingresos</span><span class="kpi-value">${money(snapshot.revenue)}</span></div>
+          <div class="kpi"><span class="kpi-label">Gastos y pérdidas</span><span class="kpi-value">${money(snapshot.expenses)}</span></div>
+          <div class="kpi ${snapshot.netIncome >= 0 ? 'good' : 'bad'}"><span class="kpi-label">Resultado preliminar</span><span class="kpi-value">${money(snapshot.netIncome)}</span></div>
+        </div>
+        <p class="tiny muted" style="margin:7px 0 0">Al día ${FISCAL_DAYS} se cierran ingresos y gastos contra Resultados y el saldo pasa a Ganancias y pérdidas.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Indicadores financieros <span class="mini">actualizados con cada asiento</span></div>
+        ${this.financialCards(snapshot.indicators)}
+      </section>
+
+      <section class="card ledger-book">
+        <div class="card-title">Libro diario <span class="mini">columnas Debe/Haber · partida doble</span></div>
+        ${this.journalTable(entries, 80)}
       </section>
 
       <section class="card">
         <div class="card-title">Libro mayor <span class="mini">sumas y saldos por cuenta</span></div>
-        <div class="ledger-table-wrap">
-          <table class="ledger-table">
-            <thead><tr><th>Cuenta</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>
-            <tbody>${mayorRows || '<tr><td colspan="4">Sin cuentas con movimiento.</td></tr>'}</tbody>
-          </table>
-        </div>
-        <p class="tiny muted" style="margin:7px 0 0">En las cuentas de resultado el saldo se muestra como haber − debe; en caja, inventario, activos y deudas, como debe − haber.</p>
+        ${this.accountTable(balances)}
+        <p class="tiny muted" style="margin:7px 0 0">Las cuentas acreedoras (ingresos, deudas, patrimonio) se leen como Haber − Debe; las demás, como Debe − Haber.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Ejercicios cerrados <span class="mini">libros archivados · ${archived.length}</span></div>
+        ${
+          archived.length
+            ? archived.map((closed) => this.closedExerciseCard(closed)).join('')
+            : '<div class="empty">Todavía no hay ejercicios cerrados. El libro se archivará al llegar al día 365.</div>'
+        }
       </section>
     `
   }
@@ -1884,24 +2083,25 @@ export class HUD {
         <div class="modal-hero">
           <div class="modal-kicker">Simulador educativo · Administración agropecuaria</div>
           <h2 id="intro-title">Tomas las riendas de la UPA La Esperanza</h2>
-          <p>Acabas de ser designado administrador de una unidad de producción agrícola venezolana. La finca tiene tierra, animales, personal y equipos, pero también cercas rotas, maleza, cuentas atrasadas y máquinas cansadas. Tienes 30 días para demostrar que sabes planificar, organizar, dirigir y controlar.</p>
+          <p>Acabas de ser designado administrador de una unidad de producción agrícola venezolana. La finca tiene tierra, animales, personal y equipos, pero también cercas rotas, maleza, cuentas atrasadas y máquinas cansadas. Administrarás entre 15 y 20 ejercicios fiscales de 365 días: cada cierre se audita, se evalúa y abre el siguiente periodo con el balance anterior.</p>
         </div>
         <div class="modal-body">
           <div class="modal-grid">
             <div class="modal-tile"><strong>1. Planificar</strong><span>Decide qué atender primero, cuándo comprar insumos y cómo rotar el rebaño.</span></div>
             <div class="modal-tile"><strong>2. Organizar</strong><span>Asigna tareas, mantén equipos y controla existencias con criterio FEFO.</span></div>
             <div class="modal-tile"><strong>3. Dirigir</strong><span>Paga la nómina, motiva al equipo y comunica prioridades bajo presión.</span></div>
-            <div class="modal-tile"><strong>4. Controlar</strong><span>Revisa indicadores, costos, mermas e incidentes para corregir a tiempo.</span></div>
+            <div class="modal-tile"><strong>4. Controlar</strong><span>Audita el libro diario Debe/Haber, los indicadores y las alertas antes de cada cierre.</span></div>
           </div>
 
           <div class="modal-section">
             <h3>Sistemas que ahora puedes gestionar</h3>
             <ul>
-              <li><strong>Misiones:</strong> compromisos con plazo, progreso, recompensa y penalidad. Las amenazas (tigre, cuatreros, serpiente) exigen un especialista.</li>
-              <li><strong>Personal:</strong> cualificación, moral, estrés por calor/lluvia, herramientas, protección, contratación, capacitación y bajas.</li>
+              <li><strong>Misiones y eventos:</strong> compromisos con plazo, recompensa y penalidad; cada resolución deja asiento contable.</li>
+              <li><strong>Personal:</strong> cualificación, moral, estrés, energía, hambre, herramientas, protección, contratación y capacitación.</li>
               <li><strong>Campo:</strong> conuco, dietas del equipo y plantas silvestres que pueden investigarse o revelarse con los vecinos.</li>
               <li><strong>Equipos:</strong> forja de herramientas, obras con albañil/herrero y equipación de cada trabajador.</li>
               <li><strong>Comercio:</strong> crédito bancario o vecinal, trueques locales y relación vecinal con bonos de precio.</li>
+              <li><strong>Catástrofes:</strong> terremoto, inundación, tsunami, huracán, invasión zombi, extraterrestres y dragón. Puede ocurrir una por ejercicio.</li>
             </ul>
           </div>
 
@@ -1909,10 +2109,12 @@ export class HUD {
             <h3>Cómo funciona</h3>
             <ul>
               <li><strong>El tiempo corre:</strong> 1 minuto real equivale a 1 día. Usa pausa y velocidades 1x, 2x o 4x.</li>
-              <li><strong>El mapa es tu finca:</strong> haz clic en una casilla para inspeccionar el potrero, regar o mover el rebaño.</li>
-              <li><strong>Siempre hay algo que hacer:</strong> cercas, maleza, serpientes, lodo, plagas, incendios, enfermedades y fallas mecánicas.</li>
+              <li><strong>El ejercicio fiscal:</strong> dura 365 días. Al cierre se ajusta el inventario, se deprecia la maquinaria, se cierran ingresos y gastos y se calcula el resultado.</li>
+              <li><strong>Evaluación:</strong> la junta revisa liquidez, deuda, resultado y daños. Puede dar condecoración con bono, cheque o vale para pagar daños.</li>
+              <li><strong>Continuidad:</strong> el balance final se convierte en balance inicial del siguiente ejercicio; se conservan personal, maquinaria, inventario y deudas.</li>
+              <li><strong>Libros:</strong> cada compra, misión, evento y cierre se asienta por partida doble con columnas Debe y Haber.</li>
               <li><strong>La nómina vence cada 15 días:</strong> pagar tarde baja la moral y puede provocar renuncias.</li>
-              <li><strong>El objetivo:</strong> llegar al día 30 con caja positiva, el rebaño vivo, los equipos operativos y la nómina al día.</li>
+              <li><strong>El objetivo:</strong> completar todos los ejercicios con la UPA en pie y una gestión financieramente sostenible.</li>
             </ul>
           </div>
 
@@ -1954,13 +2156,16 @@ export class HUD {
             </ul>
           </div>
           <div class="modal-section">
-            <h3>Reglas clave de los sistemas nuevos</h3>
+            <h3>Reglas clave del ciclo fiscal</h3>
             <ul>
-              <li>1 minuto real = 1 día. La campaña dura 30 días; el puntaje no cambia por usar estas pestañas.</li>
-              <li>Las misiones vencen: revisa el progreso y el plazo en <strong>Misiones</strong>. Una amenaza sin especialista cuesta dinero y moral.</li>
-              <li>Una tarea solo puede asignarse si el trabajador tiene la cualificación, la herramienta y la protección que exige el clima.</li>
-              <li>El conuco abarata alimentos, la dieta sube moral y las plantas silvestres solo se identifican con el saber adecuado o con un vecino.</li>
-              <li>La forja necesita herrero; las obras, albañil o herrero; la relación vecinal mejora precios, crédito y trueques.</li>
+              <li>1 minuto real = 1 día. Cada ejercicio dura <strong>365 días</strong> y la partida encadena entre <strong>15 y 20 ejercicios</strong>.</li>
+              <li>El día 365 se cierran los libros: ajuste de inventario, depreciación del 10%, cierre de ingresos y gastos y traslado del resultado a ganancias y pérdidas.</li>
+              <li>La junta evalúa al administrador: condecoración con bono, cheque o vale para pagar daños. El premio entra en caja; el vale queda como cuenta por pagar.</li>
+              <li>El balance final abre el siguiente ejercicio. No se reinician la nómina, la maquinaria, el inventario ni las deudas.</li>
+              <li>En <strong>Libros</strong> verás cada asiento con columnas <strong>Debe/Haber</strong>; el total de cargos siempre iguala el total de abonos.</li>
+              <li>Las misiones vencen: revisa el progreso y el plazo. Una amenaza sin especialista cuesta dinero y moral.</li>
+              <li>Una tarea solo puede asignarse si el trabajador tiene cualificación, herramienta y protección; energía y hambre afectan su éxito.</li>
+              <li>Puede ocurrir una catástrofe por ejercicio entre los días 25 y 345: terremoto, inundación, tsunami, huracán, zombis, extraterrestres o dragón.</li>
               <li>El inventario usa FEFO: primero vence, primero sale. Sin camión no se vende la leche; sin bomba no hay riego.</li>
             </ul>
           </div>
@@ -1989,12 +2194,78 @@ export class HUD {
     this.showHelp()
   }
 
+  /** Se llama al cerrar el día 365: muestra el balance, la evaluación y el nuevo ejercicio. */
+  showExerciseClose(result: ExerciseCloseResult): void {
+    this.resumeAfterModal = this.game.started && !this.game.over
+    const closed = result.closed
+    const cats = closed.catastrophes.length
+      ? closed.catastrophes
+          .map(
+            (c) =>
+              `<li><strong>Día ${c.day}:</strong> ${esc(c.title)} · ${money(c.lossValue)} · ${c.animalsLost} animal(es) · ${c.tasksCreated} tarea(s).</li>`,
+          )
+          .join('')
+      : '<li>El ejercicio terminó sin catástrofes.</li>'
+
+    this.openModal(`
+      <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="close-title">
+        <div class="report-hero close-hero">
+          <div class="verdict-icon big" aria-hidden="true">${esc(closed.verdict.icon)}</div>
+          <div class="report-headline">
+            <div class="modal-kicker">Cierre del ejercicio ${result.exercise} de ${result.totalExercises}</div>
+            <h2 id="close-title">${esc(closed.verdict.title)}</h2>
+            <p>${esc(closed.verdict.message)}</p>
+          </div>
+          <div class="report-score"><b>${closed.verdict.score}</b><span>evaluación / 100</span></div>
+        </div>
+        <div class="modal-body">
+          <div class="report-grid">
+            <div class="report-stat"><span>Resultado del ejercicio</span><b style="color:${closed.netIncome >= 0 ? 'var(--green)' : 'var(--red)'}">${money(closed.netIncome)}</b></div>
+            <div class="report-stat"><span>Ingresos</span><b>${money(closed.revenue)}</b></div>
+            <div class="report-stat"><span>Gastos y pérdidas</span><b>${money(closed.expenses)}</b></div>
+            <div class="report-stat"><span>Estado financiero</span><b>${STATUS_LABEL[closed.indicators.status]}</b></div>
+            <div class="report-stat"><span>Prueba ácida</span><b>${ratioText(closed.indicators.acidTest)}</b></div>
+            <div class="report-stat"><span>Asientos archivados</span><b>${closed.entries.length}</b></div>
+          </div>
+
+          ${this.verdictCard(closed.verdict)}
+
+          <div class="modal-section">
+            <h3>Balance y estado de resultados del cierre</h3>
+            ${this.financialCards(closed.indicators)}
+          </div>
+
+          <div class="modal-section">
+            <h3>Catástrofes del ejercicio</h3>
+            <ul class="report-notes">${cats}</ul>
+          </div>
+
+          <div class="modal-section">
+            <h3>Últimos asientos antes del cierre</h3>
+            ${this.journalTable(closed.entries, 10, 'No hay asientos en este ejercicio.')}
+          </div>
+
+          <div class="modal-section">
+            <h3>Nuevo período</h3>
+            <p>El balance final se abre como balance inicial del ejercicio ${result.exercise + 1}. Se conservan la nómina, el inventario, las deudas y el estado de la maquinaria. El libro diario comienza con un asiento de apertura por partida doble.</p>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="small-note">La simulación quedó en pausa para que revises el cierre.</span>
+          <button class="btn primary" data-action="close-modal">Continuar al ejercicio ${result.exercise + 1}</button>
+        </div>
+      </div>
+    `)
+  }
+
   showGameOver(report: GameReport): void {
     this.resumeAfterModal = false
     this.lastReport = report
     const low = report.grade === 'C' || report.grade === 'D'
-    const day = Math.min(report.day, CAMPAIGN_DAYS)
-    const history = report.history.slice(-CAMPAIGN_DAYS)
+    const finalClosed = report.closedExercises.at(-1) ?? null
+    const indicators = finalClosed?.indicators ?? this.game.financialSnapshot().indicators
+    const verdict = report.finalVerdict
+    const history = finalClosed?.history.length ? finalClosed.history : report.history
     const maxCash = Math.max(1, ...history.map((h) => Math.abs(h.cash)))
     const bars = history.length
       ? history
@@ -2004,36 +2275,92 @@ export class HUD {
           })
           .join('')
       : ''
+    const catastrophes = report.closedExercises.flatMap((closed) =>
+      closed.catastrophes.map((c) => ({ ...c, exercise: closed.exercise })),
+    )
 
     const stat = (label: string, value: string): string =>
       `<div class="report-stat"><span>${esc(label)}</span><b>${esc(value)}</b></div>`
 
     this.openModal(`
       <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="report-title">
-        <div class="report-hero">
+        <div class="report-hero close-hero">
           <div class="grade-badge ${low ? 'low' : ''}">${esc(report.grade)}</div>
           <div class="report-headline">
-            <div class="modal-kicker">${report.victory ? 'Campaña completada' : 'Gestión terminada'} · Día ${day}</div>
+            <div class="modal-kicker">${report.victory ? 'Partida completada' : 'Gestión terminada'} · Ejercicio ${report.exercise}/${report.totalExercises} · Día ${report.day}/${FISCAL_DAYS}</div>
             <h2 id="report-title">${esc(report.title)}</h2>
             <p>${esc(report.reason)}</p>
           </div>
-          <div class="report-score"><b>${report.score}</b><span>puntaje</span></div>
+          <div class="report-score"><b>${report.score}</b><span>puntaje final</span></div>
         </div>
         <div class="modal-body">
           <div class="report-grid">
+            ${stat('Ejercicios cerrados', `${report.closedExercises.length}/${report.totalExercises}`)}
             ${stat('Caja final', money(report.cash))}
+            ${stat('Resultado del último ejercicio', money(finalClosed?.netIncome ?? 0))}
+            ${stat('Situación financiera', STATUS_LABEL[indicators.status])}
+            ${stat('Prueba ácida', ratioText(indicators.acidTest))}
             ${stat('Moral promedio', `${report.morale.toFixed(0)} / 100`)}
             ${stat('Leche vendida', `${report.stats.milkSold.toFixed(0)} L`)}
             ${stat('Tareas completadas', String(report.stats.tasksDone))}
             ${stat('Merma y pérdidas', money(report.stats.wasteValue))}
             ${stat('Incidentes', String(report.stats.incidents))}
-            ${stat('Reparaciones', String(report.stats.repairs))}
             ${stat('Animales perdidos', String(report.stats.animalsLost))}
             ${stat('Nóminas atrasadas', String(report.stats.payrollLate))}
           </div>
 
           <div class="modal-section">
-            <h3>Indicadores de los sistemas nuevos</h3>
+            <h3>Evaluación final del administrador</h3>
+            ${verdict ? this.verdictCard(verdict) : '<p class="tiny muted">La partida terminó antes del primer cierre fiscal, por lo que la junta aún no emitió evaluación.</p>'}
+            <div class="report-grid compact">
+              ${stat('Condecoraciones', String(report.stats.decorations))}
+              ${stat('Cheques recibidos', String(report.stats.cheques))}
+              ${stat('Vales firmados', String(report.stats.vales))}
+              ${stat('Catástrofes', String(report.stats.catastrophes))}
+              ${stat('Pérdida por catástrofes', money(report.stats.catastropheLoss))}
+            </div>
+          </div>
+
+          <div class="modal-section">
+            <h3>Estado financiero final</h3>
+            ${this.financialCards(indicators)}
+          </div>
+
+          <div class="modal-section">
+            <h3>Ejercicios fiscales archivados</h3>
+            ${
+              report.closedExercises.length
+                ? `<div class="archive-list">${report.closedExercises
+                    .map(
+                      (closed) => `<div class="archive-row">
+                        <strong>Ejercicio ${closed.exercise}</strong>
+                        <span>D${closed.startDay}–D${closed.endDay} · ${closed.entries.length} asientos</span>
+                        <span class="${closed.netIncome >= 0 ? 'positive' : 'negative'}">${money(closed.netIncome)}</span>
+                        <span>${esc(STATUS_LABEL[closed.indicators.status])}</span>
+                        <span>${esc(closed.verdict.icon)} ${esc(closed.verdict.title)}</span>
+                      </div>`,
+                    )
+                    .join('')}</div>`
+                : '<p class="tiny muted">No se completó ningún cierre fiscal.</p>'
+            }
+            <p class="tiny muted">Cada cierre conserva su libro diario completo, su balance y su evaluación en la pestaña Libros.</p>
+          </div>
+
+          <div class="modal-section">
+            <h3>Catástrofes de la partida</h3>
+            ${
+              catastrophes.length
+                ? `<ul class="report-notes">${catastrophes
+                    .map(
+                      (c) => `<li><strong>E${c.exercise} · Día ${c.day}:</strong> ${esc(c.title)} · ${money(c.lossValue)} · ${c.animalsLost} animal(es) · ${c.tasksCreated} tarea(s).</li>`,
+                    )
+                    .join('')}</ul>`
+                : '<p class="tiny muted">Ninguna catástrofe golpeó la UPA en esta partida.</p>'
+            }
+          </div>
+
+          <div class="modal-section">
+            <h3>Indicadores operativos</h3>
             <div class="report-grid compact">
               ${stat('Misiones cumplidas', String(report.stats.missionsDone))}
               ${stat('Misiones fallidas', String(report.stats.missionsFailed))}
@@ -2066,14 +2393,14 @@ export class HUD {
           </div>
 
           <div class="modal-section">
-            <h3>Lectura del período</h3>
+            <h3>Lectura de la partida</h3>
             <ul class="report-notes">
               ${report.notes.map((note) => `<li>${esc(note)}</li>`).join('')}
             </ul>
           </div>
 
           <div class="modal-section">
-            <h3>Evolución de la caja</h3>
+            <h3>Evolución de la caja en el último ejercicio</h3>
             ${
               bars
                 ? `<div class="history-chart">${bars}</div>
@@ -2082,7 +2409,7 @@ export class HUD {
             }
           </div>
 
-          <p class="tiny muted">El puntaje combina caja, producción, tareas completadas, mermas, moral e incidentes. La calificación va de A (excelente) a D (gestión deficiente).</p>
+          <p class="tiny muted">El puntaje conserva la fórmula original: caja, producción, tareas, mermas, moral, incidentes, atrasos y bono final. La calificación va de A (excelente) a D (gestión deficiente).</p>
         </div>
         <div class="modal-foot">
           <span class="small-note">Analiza qué decisiones causaron el resultado antes de reiniciar.</span>

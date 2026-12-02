@@ -50,12 +50,12 @@ function steal(game: Game): void {
       game.dayTime,
       [
         { account: 'perdidas', debit: loss, credit: 0 },
-        { account: 'patrimonio', debit: 0, credit: loss },
+        { account: 'activos', debit: 0, credit: loss },
       ],
       {
         category: 'merma',
         kind: 'neutral',
-        detail: 'Pérdida de un animal del rebaño; no hay movimiento de caja.',
+        detail: 'Pérdida de un animal del rebaño; se da de baja su valor en libros y no hay movimiento de caja.',
       },
     )
     game.stats.animalsLost++
